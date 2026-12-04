@@ -1,6 +1,7 @@
 package co.clinicalhouse.pqrsf.mail;
 
 import co.clinicalhouse.pqrsf.model.Pqrsf;
+import co.clinicalhouse.pqrsf.model.Reintegro;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy;
 import org.springframework.web.util.HtmlUtils;
 
@@ -157,6 +158,115 @@ public final class EmailTemplates {
                 "<div style=\"text-align:center;margin:24px 0;\"><span style=\"display:inline-block;background:" + NEGRO + ";color:#fff;font-size:30px;font-weight:700;letter-spacing:8px;padding:12px 26px;border-radius:10px;\">" + esc(codigo) + "</span></div>" +
                 nota("El código vence en <b>15 minutos</b>. Si usted no hizo esta solicitud, ignore este correo y avise al administrador del sistema.");
         return layout("Código de seguridad", cuerpo, urlPublica);
+    }
+
+    // =====================================================================
+    // 6. SOLICITUDES DE REINTEGRO
+    // =====================================================================
+    /** Constancia al solicitante con el número de radicado del reintegro. */
+    public static String reciboReintegro(Reintegro r, String urlPublica) {
+        String cuerpo =
+                parrafo("Apreciado(a) <b>" + esc(r.getPagadorNombre()) + "</b>,") +
+                parrafo("Hemos <b>recibido y radicado</b> su solicitud de reintegro. Una vez validados los documentos " +
+                        "aportados, se procederá con el trámite correspondiente. Conserve este número para hacer seguimiento.") +
+                destacado("Radicado de reintegro", r.getConsecutivo(), "Radicado el " + r.getFechaRadicacion().format(FECHA)) +
+                seccion("Resumen de su solicitud") +
+                tabla(
+                        fila("Solicitante", esc(r.getPagadorNombre()) + "<br/><span style=\"color:" + GRIS_SUAVE + ";\">" + esc(r.getPagadorTipoDocumento()) + " " + esc(r.getPagadorNumeroDocumento()) + "</span>"),
+                        fila("Servicio adquirido", esc(vacioComoGuion(r.getServicioAdquirido()))),
+                        fila("Número de factura", esc(vacioComoGuion(r.getNumeroFactura()))),
+                        fila("Cuenta para el reintegro", esc(r.getBanco()) + " &middot; " + esc(r.getTipoCuenta()) + " " + esc(enmascararCuenta(r.getNumeroCuenta()))),
+                        fila("Documentos adjuntos", r.getAdjuntos().size() + " archivo(s)"),
+                        fila("Estado actual", pill("Radicado"))
+                ) +
+                nota("El valor neto de la devolución corresponde al monto pagado, menos los descuentos por comisión bancaria (3%) y GMF (4 × 1.000) cuando sean aplicables.") +
+                nota("<b>Protección de datos (Ley 1581 de 2012):</b> sus datos y documentos se tratan de forma confidencial y solo para gestionar su solicitud de reintegro.");
+        return layout("Recibimos su solicitud de reintegro", cuerpo, urlPublica);
+    }
+
+    /** Aviso de nueva solicitud de reintegro al SIAU. */
+    public static String notificacionJefeReintegro(Reintegro r, String urlPublica) {
+        boolean hayTercero = r.getTerceroNombre() != null && !r.getTerceroNombre().isBlank();
+        String adjuntos = r.getAdjuntos().stream()
+                .map(a -> "<li style=\"margin:2px 0;\"><b>" + esc(etiquetaDocumentoReintegro(a.getTipoDocumento())) + ":</b> " + esc(a.getNombreOriginal())
+                        + " <span style=\"color:" + GRIS_SUAVE + ";\">(" + Math.max(1, a.getTamanoBytes() / 1024) + " KB)</span></li>")
+                .collect(Collectors.joining("", "<ul style=\"margin:0;padding-left:18px;\">", "</ul>"));
+
+        String cuerpo =
+                "<div style=\"background:#EFF6FF;border:1px solid " + AZUL + ";border-left:5px solid " + AZUL + ";border-radius:10px;padding:16px 18px;margin:0 0 22px;\">" +
+                "<div style=\"font-size:12px;color:" + GRIS_SUAVE + ";text-transform:uppercase;letter-spacing:.5px;font-weight:600;\">Nueva solicitud de reintegro</div>" +
+                "<div style=\"font-size:24px;font-weight:700;color:" + NEGRO + ";margin:4px 0 8px;letter-spacing:.3px;\">" + esc(r.getConsecutivo()) + "</div>" +
+                "<div style=\"font-size:13.5px;color:" + NEGRO + ";\">Radicada el " + r.getFechaRadicacion().format(FECHA) + "</div></div>" +
+                seccion("Motivo del reintegro") +
+                "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:14px;line-height:1.6;color:" + NEGRO + ";white-space:pre-wrap;margin-bottom:20px;\">" + esc(r.getMotivo()) + "</div>" +
+                seccion("Quien realizó el pago") +
+                tabla(
+                        fila("Nombre", "<b>" + esc(r.getPagadorNombre()) + "</b>"),
+                        fila("Representante legal", esc(vacioComoGuion(r.getPagadorRepresentanteLegal()))),
+                        fila("Documento", esc(r.getPagadorTipoDocumento()) + " " + esc(r.getPagadorNumeroDocumento())),
+                        fila("Correo", enlaceCorreo(r.getPagadorCorreo())),
+                        fila("Teléfono", esc(vacioComoGuion(r.getPagadorTelefono())))
+                ) +
+                seccion("Transacción") +
+                tabla(
+                        fila("Servicio adquirido", esc(vacioComoGuion(r.getServicioAdquirido()))),
+                        fila("Número de factura", esc(vacioComoGuion(r.getNumeroFactura())))
+                ) +
+                (hayTercero
+                        ? seccion("Pago a tercero autorizado") + tabla(
+                                fila("Nombre", esc(r.getTerceroNombre())),
+                                fila("Representante legal", esc(vacioComoGuion(r.getTerceroRepresentanteLegal()))),
+                                fila("Identificación", esc(vacioComoGuion(r.getTerceroTipoDocumento())) + " " + esc(vacioComoGuion(r.getTerceroNumeroDocumento()))))
+                        : "") +
+                seccion("Cuenta para la transferencia") +
+                tabla(
+                        fila("Titular", esc(r.getTitularNombre()) + "<br/><span style=\"color:" + GRIS_SUAVE + ";\">" + esc(r.getTitularTipoDocumento()) + " " + esc(r.getTitularNumeroDocumento()) + "</span>"),
+                        fila("Banco", esc(r.getBanco())),
+                        fila("Cuenta", esc(r.getTipoCuenta()) + " " + esc(enmascararCuenta(r.getNumeroCuenta())))
+                ) +
+                seccion("Documentos (" + r.getAdjuntos().size() + ")") +
+                "<div style=\"font-size:14px;color:" + GRIS_TEXTO + ";margin-bottom:8px;\">" + adjuntos + "</div>" +
+                nota("Por seguridad, el número de cuenta completo y los documentos solo se consultan en el panel SIAU.") +
+                (esUrlPublica(urlPublica)
+                        ? "<div style=\"text-align:center;margin:20px 0 4px;\">" + boton("Abrir en el panel SIAU", urlPublica + "/gestion-siau") + "</div>"
+                        : "");
+        return layout("Nueva solicitud de reintegro", cuerpo, urlPublica);
+    }
+
+    /** Aviso al solicitante cuando cambia el estado del reintegro. */
+    public static String cambioEstadoReintegro(Reintegro r, String estadoAnterior, String nuevoEstado, String observacion, String urlPublica) {
+        String cuerpo =
+                parrafo("Apreciado(a) <b>" + esc(r.getPagadorNombre()) + "</b>, su solicitud de reintegro <b>" + esc(r.getConsecutivo()) + "</b> tiene una actualización:") +
+                tabla(
+                        fila("Estado anterior", esc(capitalizar(estadoAnterior))),
+                        fila("Nuevo estado", pill(capitalizar(nuevoEstado)))
+                ) +
+                (observacion != null && !observacion.isBlank()
+                        ? seccion("Observación") + "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:14px;line-height:1.6;color:" + NEGRO + ";white-space:pre-wrap;\">" + esc(observacion) + "</div>"
+                        : "");
+        return layout("Actualización de su solicitud de reintegro", cuerpo, urlPublica);
+    }
+
+    public static String etiquetaDocumentoReintegro(String tipo) {
+        if (tipo == null) return "Documento";
+        return switch (tipo) {
+            case "CEDULA" -> "Cédula de ciudadanía";
+            case "RUT" -> "RUT";
+            case "SOPORTE_PAGO" -> "Soporte de pago";
+            case "PODER" -> "Poder";
+            case "CERTIFICACION_BANCARIA" -> "Certificación bancaria";
+            default -> tipo;
+        };
+    }
+
+    /** "1234567890" → "•••• 7890". */
+    private static String enmascararCuenta(String cuenta) {
+        if (cuenta == null || cuenta.length() <= 4) return cuenta == null ? "" : cuenta;
+        return "•••• " + cuenta.substring(cuenta.length() - 4);
+    }
+
+    private static String vacioComoGuion(String s) {
+        return s == null || s.isBlank() ? "—" : s;
     }
 
     // =====================================================================

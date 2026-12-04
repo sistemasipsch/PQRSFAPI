@@ -1,0 +1,22 @@
+package co.clinicalhouse.pqrsf.repository;
+
+import co.clinicalhouse.pqrsf.model.Reintegro;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface ReintegroRepository extends JpaRepository<Reintegro, Long>, JpaSpecificationExecutor<Reintegro> {
+
+    Optional<Reintegro> findByConsecutivo(String consecutivo);
+
+    /** Mayor consecutivo con el prefijo dado (p. ej. "CH-REI-2027-"); vacío si aún no hay ninguno ese año. */
+    @Query(value = "SELECT consecutivo FROM reintegros WHERE UPPER(consecutivo) LIKE CONCAT(:prefijo, '%') " +
+            "ORDER BY LENGTH(consecutivo) DESC, consecutivo DESC LIMIT 1", nativeQuery = true)
+    Optional<String> findMayorConsecutivo(@org.springframework.data.repository.query.Param("prefijo") String prefijo);
+
+    long countByEstadoIgnoreCase(String estado);
+}

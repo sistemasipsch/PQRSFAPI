@@ -18,8 +18,10 @@ public interface PqrsfRepository extends JpaRepository<Pqrsf, Long>, JpaSpecific
     @Query("SELECT COUNT(p) FROM Pqrsf p")
     long countTotal();
 
-    @Query(value = "SELECT consecutivo FROM pqrsf ORDER BY id DESC LIMIT 1", nativeQuery = true)
-    Optional<String> findLastConsecutivo();
+    /** Mayor consecutivo con el prefijo dado (p. ej. "PQRSF-CH-2027-"); vacío si aún no hay ninguno ese año. */
+    @Query(value = "SELECT consecutivo FROM pqrsf WHERE UPPER(consecutivo) LIKE CONCAT(:prefijo, '%') " +
+            "ORDER BY LENGTH(consecutivo) DESC, consecutivo DESC LIMIT 1", nativeQuery = true)
+    Optional<String> findMayorConsecutivo(@org.springframework.data.repository.query.Param("prefijo") String prefijo);
 
     java.util.List<Pqrsf> findByResponsableAsignadoIgnoreCase(String responsableAsignado);
 

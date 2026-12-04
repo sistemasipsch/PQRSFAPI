@@ -757,27 +757,12 @@ public class PqrsfServiceImpl implements PqrsfService {
      * Consecutivo anual: PQRSF-CH-2026-00001. La numeración vuelve a 00001 cada año.
      */
     private synchronized String generarSiguienteConsecutivo() {
-        String prefijo = "PQRSF-CH-" + LocalDateTime.now().getYear() + "-";
-        int siguiente = 1;
-
-        Optional<String> ultimo = pqrsfRepository.findLastConsecutivo();
-        if (ultimo.isPresent()) {
-            String str = ultimo.get().toUpperCase();
-            if (str.startsWith(prefijo)) {
-                try {
-                    siguiente = Integer.parseInt(str.substring(prefijo.length())) + 1;
-                } catch (NumberFormatException e) {
-                    siguiente = 1;
-                }
-            }
-        }
-
-        String consecutivo = String.format("%s%05d", prefijo, siguiente);
-        // Salvaguarda ante colisiones (p. ej. datos editados a mano)
-        while (pqrsfRepository.findByConsecutivo(consecutivo).isPresent()) {
-            consecutivo = String.format("%s%05d", prefijo, ++siguiente);
-        }
-        return consecutivo;
+        // Año en hora de Colombia: el 01/01 a las 12:00 a. m. arranca de nuevo en 00001
+        return co.clinicalhouse.pqrsf.util.ConsecutivoAnual.siguiente(
+                "PQRSF-CH",
+                co.clinicalhouse.pqrsf.util.ConsecutivoAnual.anioActual(java.time.Clock.systemUTC()),
+                pqrsfRepository::findMayorConsecutivo,
+                c -> pqrsfRepository.findByConsecutivo(c).isPresent());
     }
 
     private PqrsfResponseDTO mapearADTO(Pqrsf p) {

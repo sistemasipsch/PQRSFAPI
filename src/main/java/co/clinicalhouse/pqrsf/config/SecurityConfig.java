@@ -42,6 +42,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Rutas públicas: radicación de formulario y login de la jefa
                 .requestMatchers(HttpMethod.POST, "/api/pqrsf").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/reintegros").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                 .requestMatchers("/api/auth/recuperar/**").permitAll()
                 // Adjuntos y consulta por radicado contienen datos personales y de salud: solo con sesión
