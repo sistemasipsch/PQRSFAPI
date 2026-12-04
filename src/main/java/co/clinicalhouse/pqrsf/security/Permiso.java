@@ -16,6 +16,8 @@ public enum Permiso {
     RESPONDER_CORREO("Responder por correo", "PQRSF"),
     RESPONDER_WHATSAPP("Responder por WhatsApp", "PQRSF"),
     IMPRIMIR_PQRSF("Imprimir / PDF de la PQRSF", "PQRSF"),
+    VER_REINTEGROS("Ver la bandeja de solicitudes de reintegro", "Reintegros"),
+    GESTIONAR_REINTEGROS("Cambiar estado y asignar responsable de reintegros", "Reintegros"),
     VER_AUDITORIA("Ver la auditoría", "Sistema"),
     CONFIGURAR_TIEMPOS("Configurar tiempos de respuesta", "Sistema");
 
@@ -37,7 +39,8 @@ public enum Permiso {
     public static Set<Permiso> predeterminados(String rol) {
         if ("JEFE_SIAU".equals(rol)) return EnumSet.allOf(Permiso.class);
         if ("FUNCIONARIO_SIAU".equals(rol)) {
-            return EnumSet.of(VER_REPORTES, VER_PQRSF, CAMBIAR_ESTADO, RESPONDER_CORREO, RESPONDER_WHATSAPP, IMPRIMIR_PQRSF);
+            return EnumSet.of(VER_REPORTES, VER_PQRSF, CAMBIAR_ESTADO, RESPONDER_CORREO, RESPONDER_WHATSAPP, IMPRIMIR_PQRSF,
+                    VER_REINTEGROS, GESTIONAR_REINTEGROS);
         }
         return EnumSet.noneOf(Permiso.class);
     }

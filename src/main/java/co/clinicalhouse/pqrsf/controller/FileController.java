@@ -1,6 +1,7 @@
 package co.clinicalhouse.pqrsf.controller;
 
 import co.clinicalhouse.pqrsf.repository.PqrsfAdjuntoRepository;
+import co.clinicalhouse.pqrsf.repository.ReintegroAdjuntoRepository;
 import co.clinicalhouse.pqrsf.security.Permiso;
 import co.clinicalhouse.pqrsf.security.PermisoService;
 import org.springframework.security.core.Authentication;
@@ -33,26 +34,35 @@ public class FileController {
     private String origenesPermitidos;
 
     private final PermisoService permisos;
+    private final ReintegroAdjuntoRepository reintegroAdjuntoRepository;
 
     @Autowired
-    public FileController(FileStorageService fileStorageService, PqrsfAdjuntoRepository adjuntoRepository, PermisoService permisos) {
+    public FileController(FileStorageService fileStorageService, PqrsfAdjuntoRepository adjuntoRepository,
+                          ReintegroAdjuntoRepository reintegroAdjuntoRepository, PermisoService permisos) {
         this.fileStorageService = fileStorageService;
         this.adjuntoRepository = adjuntoRepository;
+        this.reintegroAdjuntoRepository = reintegroAdjuntoRepository;
         this.permisos = permisos;
     }
 
-    /** Adjuntos de las solicitudes: solo funcionarios con sesión y permiso para ver PQRSF. */
+    /**
+     * Adjuntos de las solicitudes: solo funcionarios con sesión y permiso para ver la bandeja
+     * a la que pertenece el archivo (PQRSF o Reintegros).
+     */
     @GetMapping("/{nombreArchivo:.+}")
     public ResponseEntity<Resource> descargarArchivo(
             @PathVariable String nombreArchivo,
             @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean descargar,
             Authentication auth) {
-        permisos.exigir(auth, Permiso.VER_PQRSF);
         if (nombreArchivo.contains("..") || nombreArchivo.contains("/") || nombreArchivo.contains("\\")) {
             throw new IllegalArgumentException("Nombre de archivo inválido.");
         }
         // Solo se sirven archivos que pertenecen a una solicitud registrada
-        if (adjuntoRepository.findByNombreAlmacenado(nombreArchivo).isEmpty()) {
+        if (adjuntoRepository.findByNombreAlmacenado(nombreArchivo).isPresent()) {
+            permisos.exigir(auth, Permiso.VER_PQRSF);
+        } else if (reintegroAdjuntoRepository.findByNombreAlmacenado(nombreArchivo).isPresent()) {
+            permisos.exigir(auth, Permiso.VER_REINTEGROS);
+        } else {
             throw new RuntimeException("No se encontró el archivo solicitado.");
         }
         Resource recurso = fileStorageService.cargarComoRecurso(nombreArchivo);
@@ -80,6 +90,7 @@ public class FileController {
     private String nombreOriginal(String nombreAlmacenado) {
         return adjuntoRepository.findByNombreAlmacenado(nombreAlmacenado)
                 .map(a -> a.getNombreOriginal())
+                .or(() -> reintegroAdjuntoRepository.findByNombreAlmacenado(nombreAlmacenado).map(a -> a.getNombreOriginal()))
                 .filter(n -> n != null && !n.isBlank())
                 .orElse(nombreAlmacenado);
     }

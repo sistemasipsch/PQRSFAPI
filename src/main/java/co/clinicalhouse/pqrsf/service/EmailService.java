@@ -11,6 +11,15 @@ public interface EmailService {
 
     void enviarNotificacionCambioEstado(Pqrsf pqrsf, String estadoAnterior, String nuevoEstado, String observacion);
 
+    /** Constancia de radicación al solicitante de un reintegro. */
+    void enviarReciboReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro);
+
+    /** Aviso de nueva solicitud de reintegro al SIAU. */
+    void enviarNotificacionReintegroJefeSiau(co.clinicalhouse.pqrsf.model.Reintegro reintegro);
+
+    void enviarCambioEstadoReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro, String estadoAnterior,
+                                     String nuevoEstado, String observacion);
+
     void enviarCodigoRecuperacion(String destinoCorreo, String nombreUsuario, String codigo);
 
     /**

@@ -62,12 +62,33 @@ public class PermisoService {
      */
     @Transactional
     public void inicializar() {
+        migrarPermisosReintegros();
         for (Cargo c : cargoRepository.findAll()) {
             if (repository.findByCargoIgnoreCase(c.getNombre()).isEmpty()) {
                 sembrar(c.getNombre(), rolSugeridoPara(c.getNombre()));
             }
         }
         recargar();
+    }
+
+    /**
+     * Los permisos del módulo de Reintegros se agregaron después de configurar los cargos.
+     * Mientras ningún cargo tenga permisos de reintegros, se otorgan a partir de los de PQRSF:
+     * quien ve la bandeja de PQRSF ve la de reintegros, y quien cambia estados gestiona reintegros.
+     * Luego de la primera configuración se respeta lo que se guarde en Configuración → Permisos.
+     */
+    private void migrarPermisosReintegros() {
+        List<PermisoCargo> todos = repository.findAll();
+        boolean yaConfigurado = todos.stream().anyMatch(pc ->
+                Permiso.VER_REINTEGROS.name().equals(pc.getPermiso()) || Permiso.GESTIONAR_REINTEGROS.name().equals(pc.getPermiso()));
+        if (yaConfigurado) return;
+        for (PermisoCargo pc : todos) {
+            if (Permiso.VER_PQRSF.name().equals(pc.getPermiso())) {
+                repository.save(new PermisoCargo(pc.getCargo(), Permiso.VER_REINTEGROS.name()));
+            } else if (Permiso.CAMBIAR_ESTADO.name().equals(pc.getPermiso())) {
+                repository.save(new PermisoCargo(pc.getCargo(), Permiso.GESTIONAR_REINTEGROS.name()));
+            }
+        }
     }
 
     /** Permisos iniciales de un cargo nuevo (se llama al crearlo en Configuración → Cargos). */

@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import co.clinicalhouse.pqrsf.model.PqrsfAdjunto;
+import co.clinicalhouse.pqrsf.model.Reintegro;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
@@ -107,6 +108,31 @@ public class EmailServiceImpl implements EmailService {
 
         String asunto = "Actualización de su solicitud " + pqrsf.getConsecutivo() + " [" + nuevoEstado.toUpperCase() + "]";
         enviarSilencioso(destino, asunto, EmailTemplates.cambioEstado(pqrsf, estadoAnterior, nuevoEstado, observacion, urlPublica), List.of());
+    }
+
+    @Override
+    @Async
+    public void enviarReciboReintegro(Reintegro r) {
+        if (r.getPagadorCorreo() == null || !r.getPagadorCorreo().contains("@")) return;
+        String asunto = "Recibimos su solicitud de reintegro · Radicado " + r.getConsecutivo() + " | IPS Clinical House";
+        enviarSilencioso(r.getPagadorCorreo(), asunto, EmailTemplates.reciboReintegro(r, urlPublica), List.of());
+    }
+
+    @Override
+    @Async
+    public void enviarNotificacionReintegroJefeSiau(Reintegro r) {
+        String asunto = "[SIAU] Nueva solicitud de reintegro " + r.getConsecutivo();
+        // Los documentos (cédula, certificación bancaria…) no se reenvían por correo: se consultan en el panel
+        enviarSilencioso(siauChiefEmail, asunto, EmailTemplates.notificacionJefeReintegro(r, urlPublica), List.of());
+    }
+
+    @Override
+    @Async
+    public void enviarCambioEstadoReintegro(Reintegro r, String estadoAnterior, String nuevoEstado, String observacion) {
+        if (r.getPagadorCorreo() == null || !r.getPagadorCorreo().contains("@")) return;
+        String asunto = "Actualización de su solicitud de reintegro " + r.getConsecutivo() + " [" + nuevoEstado.toUpperCase() + "]";
+        enviarSilencioso(r.getPagadorCorreo(), asunto,
+                EmailTemplates.cambioEstadoReintegro(r, estadoAnterior, nuevoEstado, observacion, urlPublica), List.of());
     }
 
     @Override

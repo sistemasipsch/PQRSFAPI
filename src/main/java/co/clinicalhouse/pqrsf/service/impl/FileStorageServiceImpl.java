@@ -77,6 +77,11 @@ public class FileStorageServiceImpl implements FileStorageService {
 
     @Override
     public String guardarArchivo(MultipartFile file) {
+        return guardarArchivo(file, "pqrs_");
+    }
+
+    @Override
+    public String guardarArchivo(MultipartFile file, String prefijo) {
         if (file == null || file.isEmpty()) {
             return null;
         }
@@ -89,7 +94,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
 
         // Generar un nombre único seguro: fecha-uuid-extension
-        String storedName = "pqrs_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
+        String storedName = prefijo + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
 
         try {
             if (storedName.contains("..")) {
