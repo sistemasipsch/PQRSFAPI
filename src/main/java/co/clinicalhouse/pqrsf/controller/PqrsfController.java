@@ -6,6 +6,7 @@ import co.clinicalhouse.pqrsf.dto.PqrsfResponseDTO;
 import co.clinicalhouse.pqrsf.dto.PqrsfStatusChangeDTO;
 import co.clinicalhouse.pqrsf.dto.ReporteSiauDTO;
 import co.clinicalhouse.pqrsf.dto.RespuestaCorreoDTO;
+import co.clinicalhouse.pqrsf.security.AlcanceSedes;
 import co.clinicalhouse.pqrsf.security.Permiso;
 import co.clinicalhouse.pqrsf.security.PermisoService;
 import co.clinicalhouse.pqrsf.service.PqrsfService;
@@ -31,11 +32,13 @@ public class PqrsfController {
 
     private final PqrsfService pqrsfService;
     private final PermisoService permisos;
+    private final AlcanceSedes sedes;
 
     @Autowired
-    public PqrsfController(PqrsfService pqrsfService, PermisoService permisos) {
+    public PqrsfController(PqrsfService pqrsfService, PermisoService permisos, AlcanceSedes sedes) {
         this.pqrsfService = pqrsfService;
         this.permisos = permisos;
+        this.sedes = sedes;
     }
 
     /**
@@ -62,6 +65,7 @@ public class PqrsfController {
             @RequestParam(required = false) String estado,
             @RequestParam(required = false) String responsable,
             @RequestParam(required = false) String area,
+            @RequestParam(required = false) String sede,
             @RequestParam(required = false) String termino,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "15") int size,
@@ -69,7 +73,7 @@ public class PqrsfController {
 
         permisos.exigir(auth, Permiso.VER_PQRSF);
         Pageable pageable = PageRequest.of(page, Math.min(Math.max(size, 1), 200));
-        Page<PqrsfResponseDTO> resultado = pqrsfService.listar(estado, responsable, area, termino, pageable);
+        Page<PqrsfResponseDTO> resultado = pqrsfService.listar(estado, responsable, area, sede, termino, pageable, sedes.de(auth));
         return ResponseEntity.ok(resultado);
     }
 
@@ -77,8 +81,8 @@ public class PqrsfController {
      * Obtener estadísticas de radicación para tarjetas del dashboard.
      */
     @GetMapping("/stats")
-    public ResponseEntity<DashboardStatsDTO> obtenerEstadisticas() {
-        return ResponseEntity.ok(pqrsfService.obtenerEstadisticas());
+    public ResponseEntity<DashboardStatsDTO> obtenerEstadisticas(Authentication auth) {
+        return ResponseEntity.ok(pqrsfService.obtenerEstadisticas(sedes.de(auth)));
     }
 
     /**
@@ -87,7 +91,9 @@ public class PqrsfController {
     @GetMapping("/consulta/{consecutivo}")
     public ResponseEntity<PqrsfResponseDTO> consultarPorConsecutivo(@PathVariable String consecutivo, Authentication auth) {
         permisos.exigir(auth, Permiso.VER_PQRSF);
-        return ResponseEntity.ok(pqrsfService.obtenerPorConsecutivo(consecutivo));
+        PqrsfResponseDTO p = pqrsfService.obtenerPorConsecutivo(consecutivo);
+        sedes.exigir(auth, p.getSede());
+        return ResponseEntity.ok(p);
     }
 
     /**
@@ -99,7 +105,7 @@ public class PqrsfController {
             @RequestParam(required = false) String fechaHasta,
             Authentication auth) {
         permisos.exigir(auth, Permiso.EXPORTAR_REPORTES);
-        return ResponseEntity.ok(pqrsfService.exportar(fechaDesde, fechaHasta));
+        return ResponseEntity.ok(pqrsfService.exportar(fechaDesde, fechaHasta, sedes.de(auth)));
     }
 
     /**
@@ -112,6 +118,7 @@ public class PqrsfController {
             HttpServletRequest request) {
 
         permisos.exigir(auth, Permiso.VER_PQRSF);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
         String usuario = auth != null ? auth.getName() : "JEFE_SIAU";
         return ResponseEntity.ok(pqrsfService.obtenerPorId(id, usuario, extraerIp(request)));
     }
@@ -128,6 +135,7 @@ public class PqrsfController {
             HttpServletRequest request) {
 
         permisos.exigir(auth, Permiso.CAMBIAR_ESTADO);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
         PqrsfResponseDTO actualizado = pqrsfService.cambiarEstado(id, dto, auth.getName(), extraerIp(request), request.getHeader("User-Agent"));
         return ResponseEntity.ok(actualizado);
     }
@@ -143,6 +151,7 @@ public class PqrsfController {
             HttpServletRequest request) {
 
         permisos.exigir(auth, Permiso.ASIGNAR_RESPONSABLE);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
         String responsable = payload.get("responsable");
         String observacion = payload.getOrDefault("observacion", "");
 
@@ -162,7 +171,27 @@ public class PqrsfController {
             HttpServletRequest request) {
 
         permisos.exigir(auth, Permiso.ASIGNAR_RESPONSABLE);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
         return ResponseEntity.ok(pqrsfService.asignarArea(id, payload.get("area"),
+                auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
+    }
+
+    /**
+     * Asignar (o quitar) la sede de la solicitud. Las que llegan sin sede las puede asignar cualquiera que las vea.
+     */
+    @PutMapping("/{id}/sede")
+    public ResponseEntity<PqrsfResponseDTO> asignarSede(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload,
+            Authentication auth,
+            HttpServletRequest request) {
+
+        permisos.exigir(auth, Permiso.ASIGNAR_RESPONSABLE);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
+        String nueva = payload.get("sede");
+        // Solo se puede mover a una sede que el usuario ve (o dejarla sin sede)
+        sedes.exigir(auth, nueva);
+        return ResponseEntity.ok(pqrsfService.asignarSede(id, nueva,
                 auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
     }
 
@@ -177,27 +206,10 @@ public class PqrsfController {
             HttpServletRequest request) {
 
         permisos.exigir(auth, Permiso.RESPONDER_CORREO);
+        sedes.exigir(auth, pqrsfService.sedeDe(id));
         PqrsfResponseDTO actualizado = pqrsfService.responderPorCorreo(
                 id, dto, auth.getName(), extraerIp(request), request.getHeader("User-Agent"));
         return ResponseEntity.ok(actualizado);
-    }
-
-    /**
-     * Registrar la respuesta enviada por WhatsApp (el mensaje se abre en WhatsApp Web/App desde el navegador).
-     */
-    @PostMapping("/{id}/whatsapp")
-    public ResponseEntity<PqrsfResponseDTO> registrarWhatsapp(
-            @PathVariable Long id,
-            @RequestBody Map<String, Object> payload,
-            Authentication auth,
-            HttpServletRequest request) {
-
-        permisos.exigir(auth, Permiso.RESPONDER_WHATSAPP);
-        String telefono = payload.get("telefono") != null ? payload.get("telefono").toString() : null;
-        String mensaje = payload.get("mensaje") != null ? payload.get("mensaje").toString() : null;
-        boolean solucionado = Boolean.TRUE.equals(payload.get("marcarSolucionado"));
-        return ResponseEntity.ok(pqrsfService.registrarRespuestaWhatsapp(id, telefono, mensaje, solucionado,
-                auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
     }
 
     /**
@@ -209,7 +221,7 @@ public class PqrsfController {
             @RequestParam(required = false) String fechaHasta,
             Authentication auth) {
         permisos.exigir(auth, Permiso.VER_REPORTES);
-        return ResponseEntity.ok(pqrsfService.generarReporte(fechaDesde, fechaHasta));
+        return ResponseEntity.ok(pqrsfService.generarReporte(fechaDesde, fechaHasta, sedes.de(auth)));
     }
 
     private String extraerIp(HttpServletRequest request) {

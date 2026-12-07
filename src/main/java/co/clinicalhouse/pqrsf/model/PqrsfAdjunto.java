@@ -37,7 +37,7 @@ public class PqrsfAdjunto {
 
     public PqrsfAdjunto() {}
 
-    public PqrsfAdjunto(Pqrsf pqrsf, String nombreOriginal, String nombreAlmacenado, 
+    public PqrsfAdjunto(Pqrsf pqrsf, String nombreOriginal, String nombreAlmacenado,
                         String rutaAlmacenamiento, String tipoMime, Long tamanoBytes) {
         this.pqrsf = pqrsf;
         this.nombreOriginal = nombreOriginal;

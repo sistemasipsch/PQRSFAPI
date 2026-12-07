@@ -10,6 +10,12 @@ public class LoginResponseDTO {
     private String cargo;
     private String area;
     private java.util.List<String> permisos = new java.util.ArrayList<>();
+    /** Sedes asignadas al usuario (si su cargo tiene VER_TODAS_SEDES, ve además todas las demás). */
+    private java.util.List<String> sedes = new java.util.ArrayList<>();
+    /** Firma de correo tal como la configuró el usuario ("" = predeterminado). */
+    private java.util.Map<String, String> firma = new java.util.LinkedHashMap<>();
+    /** Firma con que salen sus respuestas (lo configurado + valores predeterminados). */
+    private java.util.Map<String, String> firmaEfectiva = new java.util.LinkedHashMap<>();
 
     public LoginResponseDTO() {}
 
@@ -46,6 +52,15 @@ public class LoginResponseDTO {
 
     public String getArea() { return area; }
     public void setArea(String area) { this.area = area; }
+
+    public java.util.List<String> getSedes() { return sedes; }
+    public void setSedes(java.util.List<String> sedes) { this.sedes = sedes; }
+
+    public java.util.Map<String, String> getFirma() { return firma; }
+    public void setFirma(java.util.Map<String, String> firma) { this.firma = firma; }
+
+    public java.util.Map<String, String> getFirmaEfectiva() { return firmaEfectiva; }
+    public void setFirmaEfectiva(java.util.Map<String, String> firmaEfectiva) { this.firmaEfectiva = firmaEfectiva; }
 
     public java.util.List<String> getPermisos() { return permisos; }
     public void setPermisos(java.util.List<String> permisos) { this.permisos = permisos; }

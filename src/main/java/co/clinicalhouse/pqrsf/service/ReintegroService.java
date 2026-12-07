@@ -2,10 +2,12 @@ package co.clinicalhouse.pqrsf.service;
 
 import co.clinicalhouse.pqrsf.dto.ReintegroRequestDTO;
 import co.clinicalhouse.pqrsf.dto.ReintegroResponseDTO;
+import co.clinicalhouse.pqrsf.model.NombrePersona;
 import co.clinicalhouse.pqrsf.model.Reintegro;
 import co.clinicalhouse.pqrsf.model.ReintegroAdjunto;
 import co.clinicalhouse.pqrsf.model.ReintegroTraza;
 import co.clinicalhouse.pqrsf.repository.ReintegroRepository;
+import co.clinicalhouse.pqrsf.security.AlcanceSedes;
 import co.clinicalhouse.pqrsf.util.ConsecutivoAnual;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
@@ -25,7 +27,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Solicitudes de reintegro: radicación desde el formulario público y gestión desde el panel SIAU.
@@ -36,6 +37,8 @@ public class ReintegroService {
     public static final String SIN_ASIGNAR = "Sin asignar";
     public static final List<String> ESTADOS = List.of("radicado", "revisado", "en proceso", "solucionado");
     public static final List<String> TIPOS_CUENTA = List.of("Ahorros", "Corriente");
+    public static final String TIPO_NATURAL = "NATURAL";
+    public static final String TIPO_JURIDICA = "JURIDICA";
 
     /** Máximo por documento: 10 MB. Formatos: PDF o imagen. */
     public static final long MAX_BYTES_DOCUMENTO = 10L * 1024 * 1024;
@@ -55,9 +58,12 @@ public class ReintegroService {
     private final FileStorageService fileStorageService;
     private final AuditoriaService auditoriaService;
     private final EmailService emailService;
+    private final ConfiguracionService configuracionService;
 
     public ReintegroService(ReintegroRepository repository, FileStorageService fileStorageService,
-                            AuditoriaService auditoriaService, EmailService emailService) {
+                            AuditoriaService auditoriaService, EmailService emailService,
+                            ConfiguracionService configuracionService) {
+        this.configuracionService = configuracionService;
         this.repository = repository;
         this.fileStorageService = fileStorageService;
         this.auditoriaService = auditoriaService;
@@ -94,8 +100,16 @@ public class ReintegroService {
         r.setFechaRadicacion(LocalDateTime.now());
         r.setFechaActualizacion(LocalDateTime.now());
 
-        r.setPagadorNombre(limpio(dto.getPagadorNombre()));
-        r.setPagadorRepresentanteLegal(opcional(dto.getPagadorRepresentanteLegal()));
+        Persona pagador = persona(dto.getPagadorTipoPersona(), dto.getPagadorPrimerApellido(), dto.getPagadorSegundoApellido(),
+                dto.getPagadorPrimerNombre(), dto.getPagadorSegundoNombre(), dto.getPagadorRazonSocial(),
+                new String[]{dto.getPagadorRepPrimerApellido(), dto.getPagadorRepSegundoApellido(),
+                        dto.getPagadorRepPrimerNombre(), dto.getPagadorRepSegundoNombre()},
+                "de quien realizó el pago");
+        r.setPagadorTipoPersona(pagador.tipo());
+        r.setPagador(pagador.natural());
+        r.setPagadorNombre(pagador.nombre());
+        r.setPagadorRepresentante(pagador.representante());
+        r.setPagadorRepresentanteLegal(pagador.representante() == null ? null : pagador.representante().completo());
         r.setPagadorTipoDocumento(limpio(dto.getPagadorTipoDocumento()));
         r.setPagadorNumeroDocumento(limpio(dto.getPagadorNumeroDocumento()));
         r.setPagadorCorreo(limpio(dto.getPagadorCorreo()).toLowerCase(Locale.ROOT));
@@ -105,13 +119,35 @@ public class ReintegroService {
         r.setNumeroFactura(opcional(dto.getNumeroFactura()));
         r.setMotivo(limpio(dto.getMotivo()));
 
-        r.setTerceroNombre(opcional(dto.getTerceroNombre()));
-        r.setTerceroRepresentanteLegal(opcional(dto.getTerceroRepresentanteLegal()));
-        r.setTerceroNumeroDocumento(opcional(dto.getTerceroNumeroDocumento()));
-        // El tipo de documento del tercero solo tiene sentido si hay un número
-        r.setTerceroTipoDocumento(r.getTerceroNumeroDocumento() == null ? null : opcional(dto.getTerceroTipoDocumento()));
+        // 3. Tercero: la sección es opcional; si se diligencia algo, debe quedar completa
+        String[] terceroRep = {dto.getTerceroRepPrimerApellido(), dto.getTerceroRepSegundoApellido(),
+                dto.getTerceroRepPrimerNombre(), dto.getTerceroRepSegundoNombre()};
+        boolean hayTercero = NombrePersona.alguno(dto.getTerceroPrimerApellido(), dto.getTerceroSegundoApellido(),
+                dto.getTerceroPrimerNombre(), dto.getTerceroSegundoNombre(), dto.getTerceroRazonSocial(),
+                dto.getTerceroNumeroDocumento()) || NombrePersona.alguno(terceroRep);
+        if (hayTercero) {
+            Persona tercero = persona(dto.getTerceroTipoPersona(), dto.getTerceroPrimerApellido(), dto.getTerceroSegundoApellido(),
+                    dto.getTerceroPrimerNombre(), dto.getTerceroSegundoNombre(), dto.getTerceroRazonSocial(), terceroRep,
+                    "del tercero");
+            if (!StringUtils.hasText(dto.getTerceroNumeroDocumento()) || dto.getTerceroNumeroDocumento().trim().length() < 3) {
+                throw new IllegalArgumentException("Para el pago a un tercero, indique un número de identificación válido.");
+            }
+            r.setTerceroTipoPersona(tercero.tipo());
+            r.setTercero(tercero.natural());
+            r.setTerceroNombre(tercero.nombre());
+            r.setTerceroRepresentante(tercero.representante());
+            r.setTerceroRepresentanteLegal(tercero.representante() == null ? null : tercero.representante().completo());
+            r.setTerceroTipoDocumento(opcional(dto.getTerceroTipoDocumento()));
+            r.setTerceroNumeroDocumento(limpio(dto.getTerceroNumeroDocumento()));
+        }
 
-        r.setTitularNombre(limpio(dto.getTitularNombre()));
+        // 4. Titular de la cuenta (sin representante legal)
+        Persona titular = persona(dto.getTitularTipoPersona(), dto.getTitularPrimerApellido(), dto.getTitularSegundoApellido(),
+                dto.getTitularPrimerNombre(), dto.getTitularSegundoNombre(), dto.getTitularRazonSocial(), null,
+                "del titular de la cuenta");
+        r.setTitularTipoPersona(titular.tipo());
+        r.setTitular(titular.natural());
+        r.setTitularNombre(titular.nombre());
         r.setTitularTipoDocumento(limpio(dto.getTitularTipoDocumento()));
         r.setTitularNumeroDocumento(limpio(dto.getTitularNumeroDocumento()));
         r.setBanco(limpio(dto.getBanco()));
@@ -123,6 +159,7 @@ public class ReintegroService {
         r.setIpOrigen(ipOrigen);
         r.setEstado("radicado");
         r.setResponsableAsignado(SIN_ASIGNAR);
+        r.setSede(configuracionService.validarSede(dto.getSede())); // opcional: vacío = «Sin sede»
 
         // Documentos soporte
         for (Map.Entry<String, MultipartFile> e : documentos.entrySet()) {
@@ -150,6 +187,35 @@ public class ReintegroService {
         emailService.enviarNotificacionReintegroJefeSiau(r);
 
         return ReintegroResponseDTO.de(r, false);
+    }
+
+    /** Persona de la solicitud ya validada: nombre por partes (natural) o razón social y representante (jurídica). */
+    private record Persona(String tipo, NombrePersona natural, String nombre, NombrePersona representante) {
+    }
+
+    /**
+     * Valida una persona según su tipo.
+     *
+     * @param representante partes del nombre del representante legal (null si la persona no lleva representante);
+     *                      es opcional, pero si se diligencia debe quedar completo
+     * @param de            a quién se refiere, para los mensajes (p. ej. "del tercero")
+     */
+    private static Persona persona(String tipo, String primerApellido, String segundoApellido, String primerNombre,
+                                   String segundoNombre, String razonSocial, String[] representante, String de) {
+        String t = tipo == null ? "" : tipo.trim().toUpperCase(Locale.ROOT);
+        if (TIPO_NATURAL.equals(t)) {
+            NombrePersona n = NombrePersona.de(primerApellido, segundoApellido, primerNombre, segundoNombre, de);
+            return new Persona(t, n, n.completo(), null);
+        }
+        if (TIPO_JURIDICA.equals(t)) {
+            if (!StringUtils.hasText(razonSocial)) throw new IllegalArgumentException("Ingrese la razón social " + de + ".");
+            NombrePersona rep = representante != null && NombrePersona.alguno(representante)
+                    ? NombrePersona.de(representante[0], representante[1], representante[2], representante[3],
+                    "del representante legal " + de)
+                    : null;
+            return new Persona(t, null, razonSocial.trim().replaceAll("\\s+", " "), rep);
+        }
+        throw new IllegalArgumentException("Indique el tipo de persona " + de + " (natural o jurídica).");
     }
 
     private void validarDocumentos(Map<String, MultipartFile> documentos) {
@@ -184,9 +250,17 @@ public class ReintegroService {
     // =====================================================================
 
     @Transactional(readOnly = true)
-    public Page<ReintegroResponseDTO> listar(String estado, String responsable, String termino, int page, int size) {
+    public Page<ReintegroResponseDTO> listar(String estado, String responsable, String sede, String termino, int page, int size,
+                                             java.util.Set<String> alcance) {
         Specification<Reintegro> spec = (root, q, cb) -> {
             List<Predicate> ps = new ArrayList<>();
+            Predicate porAlcance = AlcanceSedes.predicado(cb, root.get("sede"), alcance);
+            if (porAlcance != null) ps.add(porAlcance);
+            if (StringUtils.hasText(sede) && !"todos".equalsIgnoreCase(sede)) {
+                ps.add("sin-sede".equalsIgnoreCase(sede.trim())
+                        ? cb.or(cb.isNull(root.get("sede")), cb.equal(cb.trim(root.get("sede")), ""))
+                        : cb.equal(cb.lower(root.get("sede")), sede.trim().toLowerCase(Locale.ROOT)));
+            }
             if (StringUtils.hasText(estado) && !"todos".equalsIgnoreCase(estado)) {
                 ps.add(cb.equal(cb.lower(root.get("estado")), estado.toLowerCase(Locale.ROOT)));
             }
@@ -210,9 +284,9 @@ public class ReintegroService {
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Long> estadisticas() {
-        long total = repository.count();
-        long solucionados = repository.countByEstadoIgnoreCase("solucionado");
+    public Map<String, Long> estadisticas(java.util.Set<String> alcance) {
+        long total = contar(alcance, null);
+        long solucionados = contar(alcance, "solucionado");
         return Map.of("total", total, "pendientes", total - solucionados);
     }
 
@@ -241,7 +315,11 @@ public class ReintegroService {
         repository.save(r);
 
         auditoriaService.registrar("REINTEGRO", r.getConsecutivo(), "CAMBIO_ESTADO", usuario, ip, userAgent,
-                String.format("{\"de\":\"%s\",\"a\":\"%s\"}", anterior, nuevo));
+                new CambiosAuditoria()
+                        .dato("estadoAnterior", anterior)
+                        .dato("nuevoEstado", nuevo)
+                        .dato("observacion", opcional(observacion))
+                        .json());
         emailService.enviarCambioEstadoReintegro(r, anterior, nuevo, observacion);
         return ReintegroResponseDTO.de(r, true);
     }
@@ -259,7 +337,46 @@ public class ReintegroService {
         repository.save(r);
 
         auditoriaService.registrar("REINTEGRO", r.getConsecutivo(), "ASIGNACION_RESPONSABLE", usuario, ip, userAgent,
-                String.format("{\"de\":\"%s\",\"a\":\"%s\"}", anterior, nombre.replace("\"", "'")));
+                new CambiosAuditoria()
+                        .dato("responsableAnterior", anterior)
+                        .dato("nuevoResponsable", nombre)
+                        .json());
+        return ReintegroResponseDTO.de(r, true);
+    }
+
+    /** Cuenta los reintegros visibles para el usuario (opcionalmente de un estado). */
+    private long contar(java.util.Set<String> alcance, String estado) {
+        return repository.count((root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            Predicate porAlcance = AlcanceSedes.predicado(cb, root.get("sede"), alcance);
+            if (porAlcance != null) ps.add(porAlcance);
+            if (estado != null) ps.add(cb.equal(cb.lower(root.get("estado")), estado));
+            return cb.and(ps.toArray(new Predicate[0]));
+        });
+    }
+
+    /** Sede del reintegro (para validar que el usuario lo pueda ver). */
+    @Transactional(readOnly = true)
+    public String sedeDe(Long id) {
+        return buscar(id).getSede();
+    }
+
+    @Transactional
+    public ReintegroResponseDTO asignarSede(Long id, String sede, String usuario, String ip, String userAgent) {
+        Reintegro r = buscar(id);
+        String nueva = configuracionService.validarSede(sede);
+        String anterior = r.getSede();
+        if (java.util.Objects.equals(anterior, nueva)) return ReintegroResponseDTO.de(r, true);
+
+        r.setSede(nueva);
+        r.setFechaActualizacion(LocalDateTime.now());
+        r.addTraza(new ReintegroTraza(r.getEstado(), r.getEstado(),
+                nueva == null ? "Se quitó la sede (" + anterior + ")." : "Sede: " + nueva + (anterior != null ? " (antes: " + anterior + ")" : "") + ".",
+                usuario));
+        repository.save(r);
+
+        auditoriaService.registrar("REINTEGRO", r.getConsecutivo(), "ASIGNACION_SEDE", usuario, ip, userAgent,
+                new CambiosAuditoria().cambio("Sede", anterior, nueva).json());
         return ReintegroResponseDTO.de(r, true);
     }
 

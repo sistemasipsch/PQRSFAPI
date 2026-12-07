@@ -20,6 +20,9 @@ public interface EmailService {
     void enviarCambioEstadoReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro, String estadoAnterior,
                                      String nuevoEstado, String observacion);
 
+    /** Aviso de nueva encuesta de satisfacción al SIAU. */
+    void enviarNotificacionEncuestaJefeSiau(co.clinicalhouse.pqrsf.model.EncuestaSatisfaccion encuesta);
+
     void enviarCodigoRecuperacion(String destinoCorreo, String nombreUsuario, String codigo);
 
     /**
@@ -28,5 +31,5 @@ public interface EmailService {
      * @throws IllegalStateException si el servidor de correo rechaza el envío.
      */
     boolean enviarRespuestaCiudadano(Pqrsf pqrsf, String destino, String asunto, String mensaje,
-                                     String funcionario, String cargo);
+                                     co.clinicalhouse.pqrsf.mail.Firma firma);
 }

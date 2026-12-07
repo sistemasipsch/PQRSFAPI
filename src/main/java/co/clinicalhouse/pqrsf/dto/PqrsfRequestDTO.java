@@ -1,5 +1,6 @@
 package co.clinicalhouse.pqrsf.dto;
 
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -39,6 +40,7 @@ public class PqrsfRequestDTO {
     private String famDireccion;
 
     @NotBlank(message = "El teléfono del familiar es obligatorio")
+    @Pattern(regexp = "^((\\+57 )?(3[0-9]{9}|60[0-9]{8})|\\+(?!57 )[0-9]{1,4} [0-9]{7,15})$", message = "Teléfono del familiar no válido. En Colombia debe tener 10 números y empezar por 3 (celular) o 60 (fijo); solo números, sin puntos, guiones, letras ni espacios")
     private String famTelefono;
 
     // Paciente
@@ -67,6 +69,7 @@ public class PqrsfRequestDTO {
     private String pacDireccion;
 
     @NotBlank(message = "El teléfono del paciente es obligatorio")
+    @Pattern(regexp = "^((\\+57 )?(3[0-9]{9}|60[0-9]{8})|\\+(?!57 )[0-9]{1,4} [0-9]{7,15})$", message = "Teléfono del paciente no válido. En Colombia debe tener 10 números y empezar por 3 (celular) o 60 (fijo); solo números, sin puntos, guiones, letras ni espacios")
     private String pacTelefono;
 
     @NotBlank(message = "El régimen de afiliación es obligatorio")
@@ -94,7 +97,9 @@ public class PqrsfRequestDTO {
     private String respDireccion;
     private String respBarrio;
     private String respMunicipio;
+    @Pattern(regexp = "^((\\+57 )?3[0-9]{9}|\\+(?!57 )[0-9]{1,4} [0-9]{7,15})?$", message = "Celular no válido. En Colombia debe tener 10 números y empezar por 3; solo números, sin puntos, guiones, letras ni espacios")
     private String respCelular;
+    @Pattern(regexp = "^(60[0-9]{8})?$", message = "Teléfono fijo no válido. Debe tener 10 números y empezar por 60 (ej. 6041234567)")
     private String respTelefono;
     private String respCorreo;
 
@@ -202,4 +207,11 @@ public class PqrsfRequestDTO {
     public void setAceptaTratamientoDatos(Boolean v) { this.aceptaTratamientoDatos = v; }
     public String getVersionPoliticaDatos() { return versionPoliticaDatos; }
     public void setVersionPoliticaDatos(String v) { this.versionPoliticaDatos = v; }
+
+    /** Sede de la IPS (opcional): si no se elige, la solicitud queda «Sin sede» para asignarla desde el panel. */
+    @Size(max = 120, message = "La sede no es válida")
+    private String sede;
+
+    public String getSede() { return sede; }
+    public void setSede(String sede) { this.sede = sede; }
 }

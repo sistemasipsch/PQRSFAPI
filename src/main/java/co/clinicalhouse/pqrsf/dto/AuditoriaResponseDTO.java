@@ -15,8 +15,8 @@ public class AuditoriaResponseDTO {
 
     public AuditoriaResponseDTO() {}
 
-    public AuditoriaResponseDTO(Long id, String entidad, String entidadId, String accion, 
-                                String usuario, String ipOrigen, String navegadorAgente, 
+    public AuditoriaResponseDTO(Long id, String entidad, String entidadId, String accion,
+                                String usuario, String ipOrigen, String navegadorAgente,
                                 String detalles, LocalDateTime fechaEvento) {
         this.id = id;
         this.entidad = entidad;

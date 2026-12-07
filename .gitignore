@@ -1,7 +1,6 @@
 # Archivos de entorno y credenciales (NUNCA SUBIR)
 .env
 *.env
-!.env.example
 
 # Compilación y artefactos de Maven
 target/

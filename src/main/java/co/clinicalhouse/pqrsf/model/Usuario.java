@@ -32,8 +32,32 @@ public class Usuario {
     @Column(length = 120)
     private String area;
 
+    /**
+     * Sedes del usuario (una o varias, p. ej. un coordinador). Solo ve las solicitudes de estas sedes,
+     * salvo que su cargo tenga el permiso «Ver todas las sedes» o sea Super Administrador.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "usuario_sedes", joinColumns = @JoinColumn(name = "usuario_id"))
+    @Column(name = "sede", nullable = false, length = 120)
+    @OrderColumn(name = "orden")
+    private java.util.List<String> sedes = new java.util.ArrayList<>();
+
     @Column(nullable = false)
     private Boolean activo = true;
+
+    // Firma con la que el funcionario responde al ciudadano por correo. Lo vacío se completa con el
+    // nombre y cargo de la cuenta y la dirección y el teléfono institucionales (ver mail/Firma.java).
+    @Column(name = "firma_nombre", length = 150)
+    private String firmaNombre;
+
+    @Column(name = "firma_cargo", length = 200)
+    private String firmaCargo;
+
+    @Column(name = "firma_direccion", length = 200)
+    private String firmaDireccion;
+
+    @Column(name = "firma_telefono", length = 100)
+    private String firmaTelefono;
 
     @Column(name = "codigo_recuperacion", length = 10)
     @JsonIgnore
@@ -51,6 +75,11 @@ public class Usuario {
 
     @Column(name = "actualizado_el", nullable = false)
     private LocalDateTime actualizadoEl = LocalDateTime.now();
+
+    /** Última encuesta de satisfacción que el usuario ya vio (para el indicador de encuestas nuevas). */
+    @Column(name = "encuesta_vista_hasta_id")
+    @JsonIgnore
+    private Long encuestaVistaHastaId;
 
     public Usuario() {}
 
@@ -91,8 +120,33 @@ public class Usuario {
     public String getArea() { return area; }
     public void setArea(String area) { this.area = area; }
 
+    public java.util.List<String> getSedes() { return sedes; }
+    public void setSedes(java.util.List<String> sedes) {
+        this.sedes.clear();
+        if (sedes != null) this.sedes.addAll(sedes);
+    }
+
     public Boolean getActivo() { return activo; }
     public void setActivo(Boolean activo) { this.activo = activo; }
+
+    public String getFirmaNombre() { return firmaNombre; }
+    public void setFirmaNombre(String firmaNombre) { this.firmaNombre = firmaNombre; }
+
+    public String getFirmaCargo() { return firmaCargo; }
+    public void setFirmaCargo(String firmaCargo) { this.firmaCargo = firmaCargo; }
+
+    public String getFirmaDireccion() { return firmaDireccion; }
+    public void setFirmaDireccion(String firmaDireccion) { this.firmaDireccion = firmaDireccion; }
+
+    public String getFirmaTelefono() { return firmaTelefono; }
+    public void setFirmaTelefono(String firmaTelefono) { this.firmaTelefono = firmaTelefono; }
+
+    /** Firma efectiva (lo configurado + valores predeterminados), para la vista previa del panel. */
+    @Transient
+    public java.util.Map<String, String> getFirmaEfectiva() {
+        co.clinicalhouse.pqrsf.mail.Firma f = co.clinicalhouse.pqrsf.mail.Firma.de(this);
+        return java.util.Map.of("nombre", f.nombre(), "cargo", f.cargo(), "direccion", f.direccion(), "telefono", f.telefono());
+    }
 
     public String getCodigoRecuperacion() { return codigoRecuperacion; }
     public void setCodigoRecuperacion(String codigoRecuperacion) { this.codigoRecuperacion = codigoRecuperacion; }
@@ -108,4 +162,7 @@ public class Usuario {
 
     public LocalDateTime getActualizadoEl() { return actualizadoEl; }
     public void setActualizadoEl(LocalDateTime actualizadoEl) { this.actualizadoEl = actualizadoEl; }
+
+    public Long getEncuestaVistaHastaId() { return encuestaVistaHastaId; }
+    public void setEncuestaVistaHastaId(Long encuestaVistaHastaId) { this.encuestaVistaHastaId = encuestaVistaHastaId; }
 }

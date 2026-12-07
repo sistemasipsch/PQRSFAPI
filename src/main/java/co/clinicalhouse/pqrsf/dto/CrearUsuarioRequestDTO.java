@@ -1,6 +1,6 @@
 package co.clinicalhouse.pqrsf.dto;
 
-/** Datos de la nueva cuenta. La autorización viaja en el header X-Acceso-Usuarios. */
+/** Datos de la nueva cuenta (la crea un Super Administrador o un coordinador de sede, en sus sedes). */
 public class CrearUsuarioRequestDTO {
 
     private String nombre;
@@ -9,6 +9,16 @@ public class CrearUsuarioRequestDTO {
     private String rol;
     private String password;
     private String area;
+    /** Sedes del usuario (una o varias). */
+    private java.util.List<String> sedes;
+    /** Firma de correo (opcional): nombre, cargo, direccion, telefono. */
+    private java.util.Map<String, String> firma;
+
+    public java.util.Map<String, String> getFirma() { return firma; }
+    public void setFirma(java.util.Map<String, String> firma) { this.firma = firma; }
+
+    public java.util.List<String> getSedes() { return sedes; }
+    public void setSedes(java.util.List<String> sedes) { this.sedes = sedes; }
 
     public String getArea() { return area; }
     public void setArea(String area) { this.area = area; }

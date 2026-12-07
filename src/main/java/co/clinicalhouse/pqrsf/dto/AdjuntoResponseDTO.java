@@ -13,7 +13,7 @@ public class AdjuntoResponseDTO {
 
     public AdjuntoResponseDTO() {}
 
-    public AdjuntoResponseDTO(Long id, String nombreOriginal, String nombreAlmacenado, 
+    public AdjuntoResponseDTO(Long id, String nombreOriginal, String nombreAlmacenado,
                               String tipoMime, Long tamanoBytes, String urlDescarga, LocalDateTime subidoEl) {
         this.id = id;
         this.nombreOriginal = nombreOriginal;

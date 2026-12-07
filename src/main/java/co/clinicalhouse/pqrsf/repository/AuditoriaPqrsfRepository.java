@@ -11,8 +11,6 @@ import java.util.List;
 @Repository
 public interface AuditoriaPqrsfRepository extends JpaRepository<AuditoriaPqrsf, Long> {
     List<AuditoriaPqrsf> findTop50ByOrderByFechaEventoDesc();
-    Page<AuditoriaPqrsf> findAllByOrderByFechaEventoDesc(Pageable pageable);
-    List<AuditoriaPqrsf> findByEntidadIdOrderByFechaEventoDesc(String entidadId);
 
     /** Eventos de un día: [inicio, fin). */
     Page<AuditoriaPqrsf> findByFechaEventoGreaterThanEqualAndFechaEventoLessThanOrderByFechaEventoDesc(

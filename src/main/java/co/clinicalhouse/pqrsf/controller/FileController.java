@@ -35,10 +35,13 @@ public class FileController {
 
     private final PermisoService permisos;
     private final ReintegroAdjuntoRepository reintegroAdjuntoRepository;
+    private final co.clinicalhouse.pqrsf.security.AlcanceSedes sedes;
 
     @Autowired
     public FileController(FileStorageService fileStorageService, PqrsfAdjuntoRepository adjuntoRepository,
-                          ReintegroAdjuntoRepository reintegroAdjuntoRepository, PermisoService permisos) {
+                          ReintegroAdjuntoRepository reintegroAdjuntoRepository, PermisoService permisos,
+                          co.clinicalhouse.pqrsf.security.AlcanceSedes sedes) {
+        this.sedes = sedes;
         this.fileStorageService = fileStorageService;
         this.adjuntoRepository = adjuntoRepository;
         this.reintegroAdjuntoRepository = reintegroAdjuntoRepository;
@@ -58,10 +61,16 @@ public class FileController {
             throw new IllegalArgumentException("Nombre de archivo inválido.");
         }
         // Solo se sirven archivos que pertenecen a una solicitud registrada
-        if (adjuntoRepository.findByNombreAlmacenado(nombreArchivo).isPresent()) {
+        // …y a una sede que el usuario ve
+        var adjuntoPqrsf = adjuntoRepository.findByNombreAlmacenado(nombreArchivo);
+        var adjuntoReintegro = adjuntoPqrsf.isPresent() ? java.util.Optional.<co.clinicalhouse.pqrsf.model.ReintegroAdjunto>empty()
+                : reintegroAdjuntoRepository.findByNombreAlmacenado(nombreArchivo);
+        if (adjuntoPqrsf.isPresent()) {
             permisos.exigir(auth, Permiso.VER_PQRSF);
-        } else if (reintegroAdjuntoRepository.findByNombreAlmacenado(nombreArchivo).isPresent()) {
+            sedes.exigir(auth, adjuntoPqrsf.get().getPqrsf().getSede());
+        } else if (adjuntoReintegro.isPresent()) {
             permisos.exigir(auth, Permiso.VER_REINTEGROS);
+            sedes.exigir(auth, adjuntoReintegro.get().getReintegro().getSede());
         } else {
             throw new RuntimeException("No se encontró el archivo solicitado.");
         }

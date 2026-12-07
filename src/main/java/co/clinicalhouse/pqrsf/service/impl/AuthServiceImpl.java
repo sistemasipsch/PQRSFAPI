@@ -6,6 +6,7 @@ import co.clinicalhouse.pqrsf.dto.LoginRequestDTO;
 import co.clinicalhouse.pqrsf.dto.LoginResponseDTO;
 import co.clinicalhouse.pqrsf.model.Usuario;
 import co.clinicalhouse.pqrsf.repository.UsuarioRepository;
+import co.clinicalhouse.pqrsf.security.AccesoUsuariosService;
 import co.clinicalhouse.pqrsf.security.JwtTokenProvider;
 import co.clinicalhouse.pqrsf.service.AuditoriaService;
 import co.clinicalhouse.pqrsf.service.AuthService;
@@ -79,6 +80,19 @@ public class AuthServiceImpl implements AuthService {
                     "Jefe de Servicio de Información y Atención al Usuario"
             ));
         }
+
+        // La cuenta de la Jefe SIAU conserva la firma institucional con que salían las respuestas hasta ahora
+        usuarioRepository.findByCorreo("siau@clinicalhouse.co")
+                .filter(u -> u.getFirmaNombre() == null && u.getFirmaCargo() == null
+                        && u.getFirmaDireccion() == null && u.getFirmaTelefono() == null)
+                .ifPresent(u -> {
+                    co.clinicalhouse.pqrsf.mail.Firma f = co.clinicalhouse.pqrsf.mail.Firma.INSTITUCIONAL;
+                    u.setFirmaNombre(f.nombre());
+                    u.setFirmaCargo(f.cargo());
+                    u.setFirmaDireccion(f.direccion());
+                    u.setFirmaTelefono(f.telefono());
+                    usuarioRepository.save(u);
+                });
 
         if (usuarioRepository.findByCorreo("admin@clinicalhouse.co").isEmpty()) {
             usuarioRepository.save(new Usuario(
@@ -210,8 +224,65 @@ public class AuthServiceImpl implements AuthService {
         LoginResponseDTO dto = new LoginResponseDTO(token, usuario.getId(), usuario.getNombre(), usuario.getCorreo(),
                 usuario.getRol(), usuario.getCargo());
         dto.setArea(usuario.getArea());
+        dto.setSedes(new java.util.ArrayList<>(usuario.getSedes()));
         dto.setPermisos(permisoService.codigosDe(usuario));
+        dto.setFirma(datosFirma(usuario));
+        dto.setFirmaEfectiva(usuario.getFirmaEfectiva());
         return dto;
+    }
+
+    /** Firma tal como la configuró el usuario ("" = usar el valor predeterminado). */
+    private static java.util.Map<String, String> datosFirma(Usuario u) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("nombre", u.getFirmaNombre() == null ? "" : u.getFirmaNombre());
+        m.put("cargo", u.getFirmaCargo() == null ? "" : u.getFirmaCargo());
+        m.put("direccion", u.getFirmaDireccion() == null ? "" : u.getFirmaDireccion());
+        m.put("telefono", u.getFirmaTelefono() == null ? "" : u.getFirmaTelefono());
+        return m;
+    }
+
+    /**
+     * Aplica la firma recibida (claves nombre, cargo, direccion, telefono; vacío = predeterminado).
+     * @return descripción «antes → después» de lo que cambió, para la auditoría (vacía si nada cambió).
+     */
+    private static co.clinicalhouse.pqrsf.service.CambiosAuditoria aplicarFirma(Usuario u, java.util.Map<String, ?> firma) {
+        co.clinicalhouse.pqrsf.service.CambiosAuditoria cambios = new co.clinicalhouse.pqrsf.service.CambiosAuditoria();
+        if (firma == null) return cambios;
+        String nombre = campoFirma(firma, "nombre", 150), cargo = campoFirma(firma, "cargo", 200),
+                direccion = campoFirma(firma, "direccion", 200), telefono = campoFirma(firma, "telefono", 100);
+        cambios.cambio("Firma · nombre", u.getFirmaNombre(), nombre)
+                .cambio("Firma · cargo", u.getFirmaCargo(), cargo)
+                .cambio("Firma · dirección", u.getFirmaDireccion(), direccion)
+                .cambio("Firma · teléfono", u.getFirmaTelefono(), telefono);
+        u.setFirmaNombre(nombre);
+        u.setFirmaCargo(cargo);
+        u.setFirmaDireccion(direccion);
+        u.setFirmaTelefono(telefono);
+        return cambios;
+    }
+
+    private static String campoFirma(java.util.Map<String, ?> firma, String clave, int max) {
+        Object v = firma.get(clave);
+        String s = v == null ? "" : v.toString().trim().replaceAll("\\s+", " ");
+        if (s.length() > max) {
+            throw new IllegalArgumentException("El campo «" + clave + "» de la firma admite máximo " + max + " caracteres.");
+        }
+        return s.isEmpty() ? null : s;
+    }
+
+    @Override
+    @Transactional
+    public LoginResponseDTO actualizarFirma(String correoSesion, java.util.Map<String, ?> firma, String ipOrigen, String userAgent) {
+        Usuario usuario = usuarioRepository.findByCorreo(correoSesion)
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró la cuenta de la sesión actual."));
+        co.clinicalhouse.pqrsf.service.CambiosAuditoria cambios = aplicarFirma(usuario, firma == null ? java.util.Map.of() : firma);
+        if (cambios.hayCambios()) {
+            usuario.setActualizadoEl(LocalDateTime.now());
+            usuarioRepository.save(usuario);
+            auditoriaService.registrar("USUARIO", usuario.getId().toString(), "ACTUALIZACION_FIRMA",
+                    correoSesion, ipOrigen, userAgent, cambios.json());
+        }
+        return sesion(null, usuario);
     }
 
     @Override
@@ -225,10 +296,18 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public Usuario editarUsuario(Long id, String nombre, String correo, String cargo, String area, String rol, String adminUsuario, String ipOrigen) {
+    public Usuario editarUsuario(Long id, String nombre, String correo, String cargo, String area, java.util.List<String> sedes,
+                                 String rol, java.util.Map<String, ?> firma,
+                                 AccesoUsuariosService.Alcance alcance, String ipOrigen) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + id));
+        alcance.exigir(usuario); // un coordinador solo edita usuarios de sus sedes
+        String adminUsuario = alcance.correo();
         StringBuilder cambios = new StringBuilder();
+        // Valores antes de editar, para dejar en la auditoría «antes → después»
+        String antesNombre = usuario.getNombre(), antesCorreo = usuario.getCorreo(), antesCargo = usuario.getCargo(),
+                antesArea = usuario.getArea(), antesRol = usuario.getRol();
+        String antesSedes = String.join(", ", usuario.getSedes());
 
         // 1. Nombre completo
         String nombreAnterior = usuario.getNombre();
@@ -310,12 +389,41 @@ public class AuthServiceImpl implements AuthService {
             }
         }
 
+        // 6. Sedes (una o varias)
+        if (sedes != null) {
+            java.util.List<String> nuevas = configuracionService.validarSedes(sedes);
+            if (!new java.util.HashSet<>(nuevas).equals(new java.util.HashSet<>(usuario.getSedes()))) {
+                usuario.setSedes(nuevas);
+                cambios.append("sedes,");
+            }
+        }
+
+        // 7. Firma de correo (null = no se cambia)
+        String antesFirmaNombre = usuario.getFirmaNombre(), antesFirmaCargo = usuario.getFirmaCargo(),
+                antesFirmaDireccion = usuario.getFirmaDireccion(), antesFirmaTelefono = usuario.getFirmaTelefono();
+        if (aplicarFirma(usuario, firma).hayCambios()) cambios.append("firma,");
+
         if (cambios.length() == 0) return usuario;
+
+        // Un coordinador no puede dejar al usuario fuera de sus sedes ni con más permisos que los suyos
+        alcance.validarDatos(usuario.getRol(), usuario.getCargo(), usuario.getSedes());
+
         usuario.setActualizadoEl(LocalDateTime.now());
         Usuario guardado = usuarioRepository.save(usuario);
         auditoriaService.registrar("USUARIO", guardado.getId().toString(), "EDICION_USUARIO", adminUsuario, ipOrigen, null,
-                "{\"usuario\":\"" + guardado.getCorreo() + "\",\"camposModificados\":\"" + cambios.substring(0, cambios.length() - 1)
-                        + "\",\"rol\":\"" + guardado.getRol() + "\"}");
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("usuario", guardado.getCorreo())
+                        .cambio("Firma · nombre", antesFirmaNombre, guardado.getFirmaNombre())
+                        .cambio("Firma · cargo", antesFirmaCargo, guardado.getFirmaCargo())
+                        .cambio("Firma · dirección", antesFirmaDireccion, guardado.getFirmaDireccion())
+                        .cambio("Firma · teléfono", antesFirmaTelefono, guardado.getFirmaTelefono())
+                        .cambio("Nombre", antesNombre, guardado.getNombre())
+                        .cambio("Correo", antesCorreo, guardado.getCorreo())
+                        .cambio("Cargo", antesCargo, guardado.getCargo())
+                        .cambio("Área", antesArea, guardado.getArea())
+                        .cambio("Sedes", antesSedes, String.join(", ", guardado.getSedes()))
+                        .cambio("Rol", antesRol, guardado.getRol())
+                        .json());
         return guardado;
     }
 
@@ -358,7 +466,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public void confirmarRecuperacion(String correo, String codigo, String nuevoPassword, 
+    public void confirmarRecuperacion(String correo, String codigo, String nuevoPassword,
                                       String ipOrigen, String userAgent) {
         String correoLimpio = correo.trim().toLowerCase();
         Usuario usuario = usuarioRepository.findByCorreo(correoLimpio)
@@ -404,15 +512,16 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Usuario> listarUsuarios() {
-        return usuarioRepository.findAll();
+    public List<Usuario> listarUsuarios(AccesoUsuariosService.Alcance alcance) {
+        // El coordinador de sede solo ve los usuarios de sus sedes
+        return usuarioRepository.findAll().stream().filter(alcance::gestiona).toList();
     }
 
     @Override
     @Transactional
-    public Usuario crearUsuario(CrearUsuarioRequestDTO request, String autorizadoPor, String usuarioSesion, String ipOrigen) {
-        // La autorización (credenciales de Super Admin) ya fue verificada por AccesoUsuariosService.
-        String adminUsuario = AuthServiceImpl.firmaAuditoria(autorizadoPor, usuarioSesion);
+    public Usuario crearUsuario(CrearUsuarioRequestDTO request, AccesoUsuariosService.Alcance alcance, String ipOrigen) {
+        // El acceso (Super Admin o coordinador de sede) ya fue verificado por AccesoUsuariosService.
+        String adminUsuario = alcance.correo();
 
         Usuario nuevo = new Usuario();
         nuevo.setNombre(request.getNombre());
@@ -438,7 +547,8 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalArgumentException("La contraseña inicial debe tener al menos 6 caracteres.");
         }
 
-        String rol = nuevo.getRol() != null ? nuevo.getRol().trim().toUpperCase() : "JEFE_SIAU";
+        String rol = nuevo.getRol() != null && !nuevo.getRol().isBlank() ? nuevo.getRol().trim().toUpperCase()
+                : (alcance.esSuperAdmin() ? "JEFE_SIAU" : "FUNCIONARIO_SIAU");
         if (!co.clinicalhouse.pqrsf.security.PermisoService.ROLES_VALIDOS.contains(rol)) {
             throw new IllegalArgumentException("El rol seleccionado no es válido.");
         }
@@ -449,6 +559,10 @@ public class AuthServiceImpl implements AuthService {
         String cargo = configuracionService.validarCargo(request.getCargo());
         nuevo.setCargo(cargo != null ? cargo : "Funcionario SIAU");
         nuevo.setArea(configuracionService.validarArea(request.getArea()));
+        nuevo.setSedes(configuracionService.validarSedes(request.getSedes()));
+        // Un coordinador solo crea usuarios de sus sedes y sin más permisos que los suyos
+        alcance.validarDatos(nuevo.getRol(), nuevo.getCargo(), nuevo.getSedes());
+        aplicarFirma(nuevo, request.getFirma());
         nuevo.setPassword(passwordEncoder.encode(nuevo.getPassword()));
         nuevo.setActivo(true);
         nuevo.setActualizadoEl(LocalDateTime.now());
@@ -463,7 +577,12 @@ public class AuthServiceImpl implements AuthService {
                 adminUsuario,
                 ipOrigen,
                 null,
-                "{\"nuevoUsuario\":\"" + guardado.getCorreo() + "\",\"rol\":\"" + guardado.getRol() + "\",\"nombre\":\"" + guardado.getNombre() + "\"}"
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("nuevoUsuario", guardado.getCorreo())
+                        .dato("nombre", guardado.getNombre())
+                        .dato("rol", guardado.getRol())
+                        .dato("sedes", guardado.getSedes().isEmpty() ? null : String.join(", ", guardado.getSedes()))
+                        .json()
         );
 
         return guardado;
@@ -471,9 +590,11 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public Usuario cambiarEstadoUsuario(Long id, boolean activo, String adminUsuario, String ipOrigen) {
+    public Usuario cambiarEstadoUsuario(Long id, boolean activo, AccesoUsuariosService.Alcance alcance, String ipOrigen) {
         Usuario usuario = usuarioRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado con ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + id));
+        alcance.exigir(usuario);
+        String adminUsuario = alcance.correo();
 
         // Evitar que el super admin se desactive a sí mismo
         if (!activo && "admin@clinicalhouse.co".equalsIgnoreCase(usuario.getCorreo())) {
@@ -573,6 +694,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         StringBuilder cambios = new StringBuilder();
+        String antesNombre = usuario.getNombre(), antesCargo = usuario.getCargo(), antesCorreo = usuario.getCorreo();
 
         if (dto.getNombre() != null && !dto.getNombre().isBlank() && !dto.getNombre().trim().equals(usuario.getNombre())) {
             if (dto.getNombre().trim().length() < 3) {
@@ -623,7 +745,13 @@ public class AuthServiceImpl implements AuthService {
                 correoActual,
                 ipOrigen,
                 userAgent,
-                "{\"camposModificados\":\"" + cambios.substring(0, cambios.length() - 1) + "\"}"
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .cambio("Nombre", antesNombre, usuario.getNombre())
+                        .cambio("Correo", antesCorreo, usuario.getCorreo())
+                        .cambio("Cargo", antesCargo, usuario.getCargo())
+                        // La contraseña nunca se guarda en la auditoría: solo que se cambió
+                        .cambio("Contraseña", null, cambios.indexOf("password") >= 0 ? "Se cambió" : null)
+                        .json()
         );
 
         // Se emite un token nuevo (el correo es el sujeto del JWT)
@@ -633,9 +761,11 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public Usuario cambiarPasswordUsuario(Long id, String nuevoPassword, String adminUsuario, String ipOrigen) {
+    public Usuario cambiarPasswordUsuario(Long id, String nuevoPassword, AccesoUsuariosService.Alcance alcance, String ipOrigen) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + id));
+        alcance.exigir(usuario);
+        String adminUsuario = alcance.correo();
 
         if (nuevoPassword == null || nuevoPassword.length() < 8) {
             throw new IllegalArgumentException("La nueva contraseña debe tener al menos 8 caracteres.");

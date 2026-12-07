@@ -1,6 +1,7 @@
 package co.clinicalhouse.pqrsf.service.impl;
 
 import co.clinicalhouse.pqrsf.mail.EmailTemplates;
+import co.clinicalhouse.pqrsf.model.EncuestaSatisfaccion;
 import co.clinicalhouse.pqrsf.model.Pqrsf;
 import co.clinicalhouse.pqrsf.service.EmailService;
 import jakarta.mail.internet.MimeMessage;
@@ -20,7 +21,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 
 import java.io.File;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -137,6 +137,13 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     @Async
+    public void enviarNotificacionEncuestaJefeSiau(EncuestaSatisfaccion e) {
+        String asunto = "[SIAU] Nueva encuesta de satisfacción - " + e.getPacienteNombre();
+        enviarSilencioso(siauChiefEmail, asunto, EmailTemplates.notificacionEncuesta(e, urlPublica), List.of());
+    }
+
+    @Override
+    @Async
     public void enviarCodigoRecuperacion(String destinoCorreo, String nombreUsuario, String codigo) {
         if (destinoCorreo == null || destinoCorreo.isBlank()) return;
         String asunto = "Código de seguridad para restablecer su contraseña - SIAU IPS Clinical House";
@@ -145,8 +152,8 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     public boolean enviarRespuestaCiudadano(Pqrsf pqrsf, String destino, String asunto, String mensaje,
-                                            String funcionario, String cargo) {
-        String html = EmailTemplates.respuestaCiudadano(pqrsf, mensaje, funcionario, cargo, urlPublica);
+                                            co.clinicalhouse.pqrsf.mail.Firma firma) {
+        String html = EmailTemplates.respuestaCiudadano(pqrsf, mensaje, urlPublica, firma);
         if (!mailEnabled || mailSender == null) {
             log.info("[SIMULACIÓN CORREO] Respuesta a {} | Asunto: {}", destino, asunto);
             return false;

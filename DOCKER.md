@@ -81,7 +81,7 @@ npm run build
 ```
 
 Subir el **contenido** de `frontend/dist/` a `public_html` (o la carpeta del subdominio) en Hostinger.
-El `.htaccess` incluido en `dist/` hace que `/gestion-siau` y `/admin` funcionen al recargar la página.
+El `.htaccess` incluido en `dist/` hace que `/pqrsf`, `/reintegros`, `/satisfaccion` y `/gestion` funcionen al recargar la página.
 
 > `VITE_API_URL` queda fijado al compilar: si cambia el dominio del backend hay que volver a compilar y subir.
 

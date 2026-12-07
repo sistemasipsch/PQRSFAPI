@@ -1,5 +1,6 @@
 package co.clinicalhouse.pqrsf.mail;
 
+import co.clinicalhouse.pqrsf.model.EncuestaSatisfaccion;
 import co.clinicalhouse.pqrsf.model.Pqrsf;
 import co.clinicalhouse.pqrsf.model.Reintegro;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy;
@@ -45,8 +46,7 @@ public final class EmailTemplates {
                         fila("Estado actual", pill("Radicado"))
                 ) +
                 seccion("Descripción de la solicitud") +
-                "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:13.5px;line-height:1.6;color:" + GRIS_TEXTO + ";white-space:pre-wrap;margin-bottom:18px;\">" + esc(resumir(p.getDescripcion(), 900)) + "</div>" +
-                nota("<b>Protección de datos (Ley 1581 de 2012):</b> sus datos se tratan de forma confidencial y solo para gestionar su solicitud.");
+                "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:13.5px;line-height:1.6;color:" + GRIS_TEXTO + ";white-space:pre-wrap;margin-bottom:18px;\">" + esc(resumir(p.getDescripcion(), 900)) + "</div>";
 
         return layout("Recibimos su solicitud", cuerpo, urlPublica);
     }
@@ -111,7 +111,7 @@ public final class EmailTemplates {
                 // Un enlace a localhost marca el correo como sospechoso (y no funciona fuera de este equipo):
                 // el botón solo se incluye cuando el panel tiene una dirección pública.
                 (esUrlPublica(urlPublica)
-                        ? "<div style=\"text-align:center;margin:8px 0 4px;\">" + boton("Abrir en el panel SIAU", urlPublica + "/gestion-siau") + "</div>"
+                        ? "<div style=\"text-align:center;margin:8px 0 4px;\">" + boton("Abrir en el panel SIAU", urlPublica + "/gestion") + "</div>"
                         : "");
 
         return layout("Nueva PQRSF por gestionar", cuerpo, urlPublica);
@@ -136,16 +136,18 @@ public final class EmailTemplates {
     // =====================================================================
     // 4. RESPUESTA OFICIAL AL CIUDADANO (ENVIADA DESDE EL PANEL)
     // =====================================================================
-    public static String respuestaCiudadano(Pqrsf p, String mensaje, String funcionario, String cargo, String urlPublica) {
+    public static String respuestaCiudadano(Pqrsf p, String mensaje, String urlPublica) {
+        return respuestaCiudadano(p, mensaje, urlPublica, Firma.INSTITUCIONAL);
+    }
+
+    /** Respuesta firmada por el funcionario que la envía (su firma de Mi perfil). */
+    public static String respuestaCiudadano(Pqrsf p, String mensaje, String urlPublica, Firma firma) {
         String cuerpo =
                 parrafo("Apreciado(a) <b>" + esc(p.getFamPrimerNombre() + " " + p.getFamPrimerApellido()) + "</b>,") +
                 parrafo("En atención a su solicitud con radicado <b>" + esc(p.getConsecutivo()) + "</b> (" + esc(p.getTipoSolicitud()) + "), le damos respuesta en los siguientes términos:") +
                 "<div style=\"border-left:3px solid " + AZUL + ";padding:4px 0 4px 16px;margin:18px 0;font-size:14.5px;line-height:1.7;color:" + NEGRO + ";white-space:pre-wrap;\">" + esc(mensaje) + "</div>" +
-                parrafo("Cordialmente,") +
-                "<div style=\"font-size:14px;color:" + NEGRO + ";font-weight:600;\">" + esc(funcionario) + "</div>" +
-                "<div style=\"font-size:13px;color:" + GRIS_SUAVE + ";margin-bottom:20px;\">" + esc(cargo) + " &middot; SIAU IPS Clinical House</div>" +
                 nota("Si tiene inquietudes adicionales, responda a este correo citando su número de radicado.");
-        return layout("Respuesta a su solicitud", cuerpo, urlPublica);
+        return layout("Respuesta a su solicitud", cuerpo, urlPublica, firma);
     }
 
     // =====================================================================
@@ -178,9 +180,7 @@ public final class EmailTemplates {
                         fila("Cuenta para el reintegro", esc(r.getBanco()) + " &middot; " + esc(r.getTipoCuenta()) + " " + esc(enmascararCuenta(r.getNumeroCuenta()))),
                         fila("Documentos adjuntos", r.getAdjuntos().size() + " archivo(s)"),
                         fila("Estado actual", pill("Radicado"))
-                ) +
-                nota("El valor neto de la devolución corresponde al monto pagado, menos los descuentos por comisión bancaria (3%) y GMF (4 × 1.000) cuando sean aplicables.") +
-                nota("<b>Protección de datos (Ley 1581 de 2012):</b> sus datos y documentos se tratan de forma confidencial y solo para gestionar su solicitud de reintegro.");
+                );
         return layout("Recibimos su solicitud de reintegro", cuerpo, urlPublica);
     }
 
@@ -228,9 +228,69 @@ public final class EmailTemplates {
                 "<div style=\"font-size:14px;color:" + GRIS_TEXTO + ";margin-bottom:8px;\">" + adjuntos + "</div>" +
                 nota("Por seguridad, el número de cuenta completo y los documentos solo se consultan en el panel SIAU.") +
                 (esUrlPublica(urlPublica)
-                        ? "<div style=\"text-align:center;margin:20px 0 4px;\">" + boton("Abrir en el panel SIAU", urlPublica + "/gestion-siau") + "</div>"
+                        ? "<div style=\"text-align:center;margin:20px 0 4px;\">" + boton("Abrir en el panel SIAU", urlPublica + "/gestion") + "</div>"
                         : "");
         return layout("Nueva solicitud de reintegro", cuerpo, urlPublica);
+    }
+
+    /** Aviso al SIAU de una nueva encuesta de satisfacción (textos de las preguntas tal como están en el formato). */
+    public static String notificacionEncuesta(EncuestaSatisfaccion e, String urlPublica) {
+        String cuerpo =
+                "<div style=\"background:#EFF6FF;border:1px solid " + AZUL + ";border-left:5px solid " + AZUL + ";border-radius:10px;padding:16px 18px;margin:0 0 22px;\">" +
+                "<div style=\"font-size:12px;color:" + GRIS_SUAVE + ";text-transform:uppercase;letter-spacing:.5px;font-weight:600;\">Nueva encuesta de satisfacción</div>" +
+                "<div style=\"font-size:22px;font-weight:700;color:" + NEGRO + ";margin:4px 0 8px;\">" + esc(e.getPacienteNombre()) + "</div>" +
+                "<div style=\"font-size:13.5px;color:" + NEGRO + ";\">Diligenciada el " + e.getFechaRegistro().format(FECHA) + "</div></div>" +
+                seccion("Datos del paciente") +
+                tabla(
+                        fila("Nombre", "<b>" + esc(e.getPacienteNombre()) + "</b>"),
+                        fila("Documento", esc(vacioComoGuion(e.getTipoDocumento())) + " " + esc(e.getDocumento())),
+                        fila("Teléfono", esc(e.getTelefono()))
+                ) +
+                seccion("Información de la atención") +
+                tabla(
+                        fila("Entidad", esc(e.getEntidad())),
+                        fila("Sede", esc(e.getSede())),
+                        fila("Servicio", esc(e.getServicio())),
+                        fila("Profesional", esc(e.getProfesional()))
+                ) +
+                seccion("Calificación") +
+                tabla(
+                        filaPregunta("¿ Como califica la atención recibida por parte del personal asistencial?", e.getAtencionAsistencial()),
+                        filaPregunta("¿ Como califica la atención recibida por parte del personal asistencial?", e.getAtencionAsistencial2()),
+                        filaPregunta("¿Cómo califica los canales que tiene Clinical House para acceder a los servicios de consulta medica de consulta externa, domiciliaria, prioritaria, telexperticia?", e.getCanales()),
+                        filaPregunta("¿Cómo califica su experiencia global respecto a los servicios de salud que ha recibido a través de Clinical House, teniendo en cuenta el trato y la calidad del servicio recibido por el personal que lo atendió?", e.getExperienciaGlobal()),
+                        filaPregunta("¿Según su experiencia de atención, recomendaría los servicios de Clinical House a sus familiares y amigos?", e.getRecomendaria())
+                ) +
+                seccion("¿Qué servicio le gustaría que mejoremos? ¿Por qué ?") +
+                "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:14px;line-height:1.6;color:" + NEGRO + ";white-space:pre-wrap;margin-bottom:20px;\">" + esc(e.getServicioMejorar()) + "</div>" +
+                seccion("¿Qué espera encontrar y que más le gusta de la IPS CLINICAL HOUSE?") +
+                "<div style=\"background:" + GRIS_FONDO + ";border-radius:8px;padding:14px;font-size:14px;line-height:1.6;color:" + NEGRO + ";white-space:pre-wrap;margin-bottom:20px;\">" + esc(vacioComoGuion(e.getExpectativas())) + "</div>" +
+                (esUrlPublica(urlPublica)
+                        ? "<div style=\"text-align:center;margin:20px 0 4px;\">" + boton("Ver resultados en el panel SIAU", urlPublica + "/gestion") + "</div>"
+                        : "");
+        return layout("Nueva encuesta de satisfacción", cuerpo, urlPublica);
+    }
+
+    /** Fila de una pregunta de calificación: la respuesta en una píldora con el color del semáforo. */
+    private static String filaPregunta(String pregunta, String respuesta) {
+        return "<tr><td style=\"padding:10px 12px 10px 0;border-bottom:1px solid " + GRIS_BORDE + ";color:" + GRIS_TEXTO + ";font-size:13.5px;line-height:1.5;vertical-align:top;\">" + esc(pregunta) + "</td>" +
+                "<td style=\"padding:10px 0;border-bottom:1px solid " + GRIS_BORDE + ";width:34%;vertical-align:top;text-align:right;\">" + pillSemaforo(respuesta) + "</td></tr>";
+    }
+
+    /** Respuesta con el color del semáforo de la encuesta (de mejor a peor). */
+    private static String pillSemaforo(String respuesta) {
+        if (respuesta == null || respuesta.isBlank()) return "<span style=\"color:" + GRIS_SUAVE + ";\">Sin respuesta</span>";
+        String color = switch (respuesta.toLowerCase()) {
+            case "muy bueno", "muy buena", "definitivamente si" -> "#0DAD49";
+            case "bueno", "buena", "probablemente si" -> "#7BC01E";
+            case "regular", "por mejorar" -> "#F9C21C";
+            case "mala", "probablemente no" -> "#F97D17";
+            case "muy mala", "definitivamente no" -> "#F43046";
+            default -> AZUL;
+        };
+        String texto = "#F9C21C".equals(color) ? "#4A3500" : "#FFFFFF";
+        return "<span style=\"display:inline-block;background:" + color + ";color:" + texto + ";font-size:12.5px;font-weight:700;padding:4px 12px;border-radius:999px;white-space:nowrap;\">"
+                + esc(capitalizar(respuesta)) + "</span>";
     }
 
     /** Aviso al solicitante cuando cambia el estado del reintegro. */
@@ -275,7 +335,24 @@ public final class EmailTemplates {
     /** Content-ID del logo que EmailServiceImpl adjunta en línea (se ve aunque el servidor no sea público). */
     public static final String CID_LOGO = "logoClinicalHouse";
 
+    // =====================================================================
+    // FIRMA: la institucional en los correos automáticos; la del funcionario en sus respuestas (mail/Firma.java)
+    // =====================================================================
+    private static String firma(Firma f) {
+        return "<div style=\"margin-top:26px;padding-top:18px;border-top:1px solid " + GRIS_BORDE + ";\">" +
+                "<div style=\"font-size:14px;color:" + GRIS_TEXTO + ";margin-bottom:10px;\">Cordialmente,</div>" +
+                "<div style=\"font-size:15px;font-weight:700;color:" + NEGRO + ";\">" + esc(f.nombre()) + "</div>" +
+                "<div style=\"font-size:13px;color:" + GRIS_TEXTO + ";line-height:1.5;margin:2px 0 8px;\">" + esc(f.cargo()) + "</div>" +
+                "<div style=\"font-size:12.5px;color:" + GRIS_SUAVE + ";line-height:1.6;\">" + esc(f.direccion()) + "<br/>" + esc(f.telefono()) + "</div>" +
+                "<div style=\"font-size:13px;font-style:italic;font-weight:600;color:" + AZUL + ";margin-top:8px;\">" + esc(Firma.LEMA) + "</div>" +
+                "</div>";
+    }
+
     private static String layout(String titulo, String cuerpo, String urlPublica) {
+        return layout(titulo, cuerpo, urlPublica, Firma.INSTITUCIONAL);
+    }
+
+    private static String layout(String titulo, String cuerpo, String urlPublica, Firma f) {
         String logo = "<img src=\"cid:" + CID_LOGO + "\" alt=\"IPS Clinical House\" height=\"44\" style=\"display:block;height:44px;border:0;\"/>";
         return "<!DOCTYPE html><html lang=\"es\"><body style=\"margin:0;padding:24px 12px;background:" + GRIS_FONDO + ";font-family:'Segoe UI',Arial,sans-serif;\">" +
                 "<div style=\"max-width:620px;margin:0 auto;background:#ffffff;border:1px solid " + GRIS_BORDE + ";border-radius:14px;overflow:hidden;\">" +
@@ -284,9 +361,7 @@ public final class EmailTemplates {
                 "<div style=\"padding:28px;\">" +
                 "<h1 style=\"margin:0 0 18px;font-size:20px;font-weight:700;color:" + NEGRO + ";\">" + esc(titulo) + "</h1>" +
                 cuerpo +
-                "</div>" +
-                "<div style=\"padding:16px 28px;background:" + GRIS_FONDO + ";font-size:12px;color:" + GRIS_SUAVE + ";text-align:center;\">" +
-                "IPS Clinical House &middot; Servicio de Información y Atención al Usuario (SIAU)<br/>siau@clinicalhouse.co &middot; clinicalhouse.co" +
+                firma(f == null ? Firma.INSTITUCIONAL : f) +
                 "</div></div></body></html>";
     }
 

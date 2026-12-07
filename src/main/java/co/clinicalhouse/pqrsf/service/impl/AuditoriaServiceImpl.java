@@ -30,7 +30,7 @@ public class AuditoriaServiceImpl implements AuditoriaService {
      */
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public AuditoriaPqrsf registrar(String entidad, String entidadId, String accion, 
+    public AuditoriaPqrsf registrar(String entidad, String entidadId, String accion,
                                      String usuario, String ipOrigen, String navegadorAgente, String detalles) {
         AuditoriaPqrsf audit = new AuditoriaPqrsf(
                 entidad,
@@ -50,13 +50,6 @@ public class AuditoriaServiceImpl implements AuditoriaService {
         return auditoriaRepository.findTop50ByOrderByFechaEventoDesc().stream()
                 .map(this::convertirADTO)
                 .collect(Collectors.toList());
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Page<AuditoriaResponseDTO> obtenerTodos(Pageable pageable) {
-        return auditoriaRepository.findAllByOrderByFechaEventoDesc(pageable)
-                .map(this::convertirADTO);
     }
 
     @Override

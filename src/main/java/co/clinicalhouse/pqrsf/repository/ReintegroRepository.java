@@ -19,4 +19,13 @@ public interface ReintegroRepository extends JpaRepository<Reintegro, Long>, Jpa
     Optional<String> findMayorConsecutivo(@org.springframework.data.repository.query.Param("prefijo") String prefijo);
 
     long countByEstadoIgnoreCase(String estado);
+
+    /** Solicitudes de una sede (para no eliminar una sede en uso). */
+    long countBySedeIgnoreCase(String sede);
+
+    /** Al renombrar una sede se actualiza en los registros que la tenían. */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE Reintegro x SET x.sede = :nueva WHERE LOWER(x.sede) = LOWER(:anterior)")
+    int renombrarSede(@org.springframework.data.repository.query.Param("anterior") String anterior,
+                      @org.springframework.data.repository.query.Param("nueva") String nueva);
 }

@@ -34,7 +34,7 @@ public class TrazaPqrsf {
 
     public TrazaPqrsf() {}
 
-    public TrazaPqrsf(Pqrsf pqrsf, String estadoAnterior, String estadoNuevo, 
+    public TrazaPqrsf(Pqrsf pqrsf, String estadoAnterior, String estadoNuevo,
                       String observacion, String usuarioResponsable) {
         this.pqrsf = pqrsf;
         this.estadoAnterior = estadoAnterior;

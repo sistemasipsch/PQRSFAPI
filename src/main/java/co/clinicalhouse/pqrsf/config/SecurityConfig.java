@@ -43,6 +43,10 @@ public class SecurityConfig {
                 // Rutas públicas: radicación de formulario y login de la jefa
                 .requestMatchers(HttpMethod.POST, "/api/pqrsf").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/reintegros").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/encuestas").permitAll()
+                // Modal informativo habilitado de cada formulario público (solo la imagen y su tamaño)
+                .requestMatchers(HttpMethod.GET, "/api/modales/publico/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/config/sedes/activas").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                 .requestMatchers("/api/auth/recuperar/**").permitAll()
                 // Adjuntos y consulta por radicado contienen datos personales y de salud: solo con sesión

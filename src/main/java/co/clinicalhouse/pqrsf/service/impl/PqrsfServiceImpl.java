@@ -13,6 +13,7 @@ import co.clinicalhouse.pqrsf.service.AuditoriaService;
 import co.clinicalhouse.pqrsf.service.EmailService;
 import co.clinicalhouse.pqrsf.service.FileStorageService;
 import co.clinicalhouse.pqrsf.service.PqrsfService;
+import co.clinicalhouse.pqrsf.security.AlcanceSedes;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -35,7 +36,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -120,41 +120,12 @@ public class PqrsfServiceImpl implements PqrsfService {
     }
 
     @Override
-    @Transactional
-    public PqrsfResponseDTO registrarRespuestaWhatsapp(Long id, String telefono, String mensaje, boolean marcarSolucionado,
-                                                      String usuarioResponsable, String ipOrigen, String userAgent) {
-        Pqrsf pqrsf = pqrsfRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
-        String numero = telefono == null ? "" : telefono.replaceAll("\\D", "");
-        if (numero.length() < 7 || numero.length() > 15) {
-            throw new IllegalArgumentException("El número de WhatsApp no es válido.");
-        }
-        if (mensaje == null || mensaje.trim().length() < 5) {
-            throw new IllegalArgumentException("El mensaje de WhatsApp es demasiado corto.");
-        }
-
-        String estadoAnterior = pqrsf.getEstado();
-        String estadoFinal = marcarSolucionado ? "solucionado" : estadoAnterior;
-        pqrsf.setEstado(estadoFinal);
-        pqrsf.setFechaActualizacion(LocalDateTime.now());
-        pqrsf = pqrsfRepository.save(pqrsf);
-
-        TrazaPqrsf traza = new TrazaPqrsf(pqrsf, estadoAnterior, estadoFinal,
-                "Respuesta enviada por WhatsApp al +" + numero + " | " + resumir(mensaje, 500), usuarioResponsable);
-        trazaRepository.save(traza);
-        pqrsf.addTraza(traza);
-
-        auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "RESPUESTA_WHATSAPP", usuarioResponsable, ipOrigen, userAgent,
-                String.format("{\"telefono\":\"+%s\",\"marcarSolucionado\":%s}", numero, marcarSolucionado));
-        return mapearADTO(pqrsf);
-    }
-
-    @Override
     @Transactional(readOnly = true)
-    public List<PqrsfResponseDTO> exportar(String fechaDesdeStr, String fechaHastaStr) {
+    public List<PqrsfResponseDTO> exportar(String fechaDesdeStr, String fechaHastaStr, java.util.Set<String> alcance) {
         LocalDate desde = fechaDesdeStr != null && !fechaDesdeStr.isBlank() ? LocalDate.parse(fechaDesdeStr.trim()) : null;
         LocalDate hasta = fechaHastaStr != null && !fechaHastaStr.isBlank() ? LocalDate.parse(fechaHastaStr.trim()) : null;
         return pqrsfRepository.findAll().stream()
+                .filter(p -> AlcanceSedes.visible(alcance, p.getSede()))
                 .filter(p -> {
                     LocalDate f = p.getFechaRadicacion().toLocalDate();
                     return (desde == null || !f.isBefore(desde)) && (hasta == null || !f.isAfter(hasta));
@@ -166,7 +137,7 @@ public class PqrsfServiceImpl implements PqrsfService {
 
     @Override
     @Transactional
-    public synchronized PqrsfResponseDTO radicar(PqrsfRequestDTO dto, List<MultipartFile> files, 
+    public synchronized PqrsfResponseDTO radicar(PqrsfRequestDTO dto, List<MultipartFile> files,
                                                  String ipOrigen, String userAgent) {
         // 0. Sin autorización de tratamiento de datos no se puede radicar
         if (!Boolean.TRUE.equals(dto.getAceptaTratamientoDatos())) {
@@ -223,6 +194,7 @@ public class PqrsfServiceImpl implements PqrsfService {
         // Canal de respuesta (A, B, o C)
         String canal = dto.getMedioRespuesta().trim().toUpperCase();
         pqrsf.setMedioRespuesta(canal);
+        pqrsf.setSede(configuracionService.validarSede(dto.getSede())); // opcional: vacío = «Sin sede»
         if ("A".equals(canal)) {
             pqrsf.setRespDireccion(dto.getRespDireccion());
             pqrsf.setRespBarrio(dto.getRespBarrio());
@@ -300,7 +272,8 @@ public class PqrsfServiceImpl implements PqrsfService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<PqrsfResponseDTO> listar(String estado, String responsable, String area, String termino, Pageable pageable) {
+    public Page<PqrsfResponseDTO> listar(String estado, String responsable, String area, String sede, String termino,
+                                         Pageable pageable, java.util.Set<String> alcance) {
         Specification<Pqrsf> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
@@ -320,6 +293,19 @@ public class PqrsfServiceImpl implements PqrsfService {
                     predicates.add(cb.or(cb.isNull(root.get("area")), cb.equal(cb.trim(root.get("area")), "")));
                 } else {
                     predicates.add(cb.equal(cb.lower(root.get("area")), area.trim().toLowerCase()));
+                }
+            }
+
+            // Solo las sedes que ve el usuario (y las que aún no tienen sede)
+            Predicate porAlcance = AlcanceSedes.predicado(cb, root.get("sede"), alcance);
+            if (porAlcance != null) predicates.add(porAlcance);
+
+            // Filtro por sede ("sin-sede" = solicitudes que aún no tienen sede)
+            if (sede != null && !sede.trim().isEmpty() && !"todos".equalsIgnoreCase(sede)) {
+                if ("sin-sede".equalsIgnoreCase(sede.trim())) {
+                    predicates.add(cb.or(cb.isNull(root.get("sede")), cb.equal(cb.trim(root.get("sede")), "")));
+                } else {
+                    predicates.add(cb.equal(cb.lower(root.get("sede")), sede.trim().toLowerCase()));
                 }
             }
 
@@ -379,7 +365,7 @@ public class PqrsfServiceImpl implements PqrsfService {
 
     @Override
     @Transactional
-    public PqrsfResponseDTO cambiarEstado(Long id, PqrsfStatusChangeDTO dto, 
+    public PqrsfResponseDTO cambiarEstado(Long id, PqrsfStatusChangeDTO dto,
                                           String usuarioResponsable, String ipOrigen, String userAgent) {
         Pqrsf pqrsf = pqrsfRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("PQRSF no encontrada con ID: " + id));
@@ -493,16 +479,10 @@ public class PqrsfServiceImpl implements PqrsfService {
             throw new IllegalArgumentException("El correo de destino no es válido.");
         }
 
-        String nombreFuncionario = "Jefe SIAU";
-        String cargoFuncionario = "Servicio de Información y Atención al Usuario";
-        var funcionario = usuarioRepository.findByCorreo(usuarioResponsable).orElse(null);
-        if (funcionario != null) {
-            nombreFuncionario = funcionario.getNombre();
-            if (funcionario.getCargo() != null) cargoFuncionario = funcionario.getCargo();
-        }
-
-        boolean enviadoSmtp = emailService.enviarRespuestaCiudadano(
-                pqrsf, destino, dto.getAsunto().trim(), dto.getMensaje().trim(), nombreFuncionario, cargoFuncionario);
+        // Firma del funcionario que responde (Mi perfil → Firma de correo)
+        co.clinicalhouse.pqrsf.mail.Firma firma = co.clinicalhouse.pqrsf.mail.Firma.de(
+                usuarioRepository.findByCorreo(usuarioResponsable).orElse(null));
+        boolean enviadoSmtp = emailService.enviarRespuestaCiudadano(pqrsf, destino, dto.getAsunto().trim(), dto.getMensaje().trim(), firma);
 
         String estadoAnterior = pqrsf.getEstado();
         // Si ya estaba solucionada se mantiene así (el estado solucionado no se revierte)
@@ -540,34 +520,115 @@ public class PqrsfServiceImpl implements PqrsfService {
 
     @Override
     @Transactional(readOnly = true)
-    public DashboardStatsDTO obtenerEstadisticas() {
-        long total = pqrsfRepository.countTotal();
-        long radicados = pqrsfRepository.countByEstadoIgnoreCase("radicado");
-        long revisados = pqrsfRepository.countByEstadoIgnoreCase("revisado");
-        long enProceso = pqrsfRepository.countByEstadoIgnoreCase("en proceso");
-        long solucionados = pqrsfRepository.countByEstadoIgnoreCase("solucionado");
+    public DashboardStatsDTO obtenerEstadisticas(java.util.Set<String> alcance) {
+        long total = contar(alcance, null);
+        long radicados = contar(alcance, "radicado");
+        long revisados = contar(alcance, "revisado");
+        long enProceso = contar(alcance, "en proceso");
+        long solucionados = contar(alcance, "solucionado");
 
         return new DashboardStatsDTO(total, radicados, revisados, enProceso, solucionados);
     }
 
+    /** Cuenta las solicitudes visibles para el usuario (opcionalmente de un estado). */
+    private long contar(java.util.Set<String> alcance, String estado) {
+        return pqrsfRepository.count((root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            Predicate porAlcance = AlcanceSedes.predicado(cb, root.get("sede"), alcance);
+            if (porAlcance != null) ps.add(porAlcance);
+            if (estado != null) ps.add(cb.equal(cb.lower(root.get("estado")), estado));
+            return cb.and(ps.toArray(new Predicate[0]));
+        });
+    }
+
+    @Override
+    @Transactional
+    public PqrsfResponseDTO asignarSede(Long id, String sede, String usuarioResponsable, String ipOrigen, String userAgent) {
+        Pqrsf pqrsf = pqrsfRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
+        String nueva = configuracionService.validarSede(sede);
+        String anterior = pqrsf.getSede();
+        if (java.util.Objects.equals(anterior, nueva)) return mapearADTO(pqrsf);
+
+        pqrsf.setSede(nueva);
+        pqrsf.setFechaActualizacion(LocalDateTime.now());
+        pqrsf = pqrsfRepository.save(pqrsf);
+
+        TrazaPqrsf traza = new TrazaPqrsf(pqrsf, pqrsf.getEstado(), pqrsf.getEstado(),
+                nueva == null ? "Se quitó la sede (" + anterior + ")." : "Sede: " + nueva
+                        + (anterior != null ? " (antes: " + anterior + ")" : ""),
+                usuarioResponsable);
+        trazaRepository.save(traza);
+        pqrsf.addTraza(traza);
+
+        auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "ASIGNACION_SEDE", usuarioResponsable, ipOrigen, userAgent,
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria().cambio("Sede", anterior, nueva).json());
+        return mapearADTO(pqrsf);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String sedeDe(Long id) {
+        // Ojo: no usar map(getSede): con sede null el Optional queda vacío y parecería «no encontrada»
+        return pqrsfRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id))
+                .getSede();
+    }
+
     private static final String SIN_AREA = "Sin área";
+
+    private static final String SIN_SEDE = "Sin sede";
+
+    /** Indicadores de un grupo (área o sede): semáforo, cumplimiento, tipos y estados. */
+    private record Grupo(String nombre, long total, long enTermino, long porVencer, long vencidas, long solucionadas,
+                         double cumplimiento, Map<String, Long> tipos, Map<String, Long> estados) {}
 
     /** Agrupa las solicitudes del periodo por área, con su semáforo, tipos y estados. */
     private List<ReporteSiauDTO.AreaReporteItemDTO> construirReportePorArea(List<Pqrsf> filtradas,
                                                                          Map<Long, SlaPolicy.Evaluacion> evaluaciones) {
         // Las áreas activas del catálogo aparecen aunque no tengan solicitudes en el periodo
-        Map<String, List<Pqrsf>> porArea = new LinkedHashMap<>();
-        configuracionService.listarAreas().stream()
-                .filter(a -> Boolean.TRUE.equals(a.getActivo()))
-                .forEach(a -> porArea.put(a.getNombre(), new ArrayList<>()));
+        List<String> catalogo = configuracionService.listarAreas().stream()
+                .filter(a -> Boolean.TRUE.equals(a.getActivo())).map(a -> a.getNombre()).toList();
+        return agrupar(filtradas, evaluaciones, catalogo, Pqrsf::getArea, SIN_AREA).stream()
+                .map(g -> new ReporteSiauDTO.AreaReporteItemDTO(g.nombre(), g.total(), g.enTermino(), g.porVencer(),
+                        g.vencidas(), g.solucionadas(), g.cumplimiento(), g.tipos(), g.estados()))
+                .toList();
+    }
+
+    /** Agrupa las solicitudes del periodo por sede (solo las sedes que el usuario ve, más «Sin sede»). */
+    private List<ReporteSiauDTO.SedeReporteItemDTO> construirReportePorSede(List<Pqrsf> filtradas,
+                                                                         Map<Long, SlaPolicy.Evaluacion> evaluaciones,
+                                                                         java.util.Set<String> alcance) {
+        // Las sedes activas que el usuario ve aparecen aunque no tengan solicitudes en el periodo
+        List<String> catalogo = configuracionService.listarSedes().stream()
+                .filter(s -> Boolean.TRUE.equals(s.getActivo()))
+                .map(s -> s.getNombre())
+                .filter(nombre -> AlcanceSedes.visible(alcance, nombre))
+                .toList();
+        return agrupar(filtradas, evaluaciones, catalogo, Pqrsf::getSede, SIN_SEDE).stream()
+                .map(g -> new ReporteSiauDTO.SedeReporteItemDTO(g.nombre(), g.total(), g.enTermino(), g.porVencer(),
+                        g.vencidas(), g.solucionadas(), g.cumplimiento(), g.tipos(), g.estados()))
+                .toList();
+    }
+
+    /**
+     * Agrupa las solicitudes por el valor que devuelve {@code campo} (sin distinguir mayúsculas).
+     * Los nombres del catálogo aparecen aunque no tengan solicitudes; las que no tienen valor van a {@code sinValor}.
+     * Orden: más solicitudes primero; {@code sinValor} siempre al final.
+     */
+    private List<Grupo> agrupar(List<Pqrsf> filtradas, Map<Long, SlaPolicy.Evaluacion> evaluaciones,
+                                List<String> catalogo, java.util.function.Function<Pqrsf, String> campo, String sinValor) {
+        Map<String, List<Pqrsf>> porGrupo = new LinkedHashMap<>();
+        catalogo.forEach(nombre -> porGrupo.put(nombre, new ArrayList<>()));
         for (Pqrsf p : filtradas) {
-            String area = p.getArea() != null && !p.getArea().isBlank() ? p.getArea().trim() : SIN_AREA;
-            String clave = porArea.keySet().stream().filter(k -> k.equalsIgnoreCase(area)).findFirst().orElse(area);
-            porArea.computeIfAbsent(clave, k -> new ArrayList<>()).add(p);
+            String valor = campo.apply(p);
+            String nombre = valor != null && !valor.isBlank() ? valor.trim() : sinValor;
+            String clave = porGrupo.keySet().stream().filter(k -> k.equalsIgnoreCase(nombre)).findFirst().orElse(nombre);
+            porGrupo.computeIfAbsent(clave, k -> new ArrayList<>()).add(p);
         }
 
-        List<ReporteSiauDTO.AreaReporteItemDTO> lista = new ArrayList<>();
-        porArea.forEach((area, ps) -> {
+        List<Grupo> lista = new ArrayList<>();
+        porGrupo.forEach((area, ps) -> {
             long verde = 0, amarillo = 0, rojo = 0, sol = 0;
             Map<String, Long> tipos = new LinkedHashMap<>();
             Map<String, Long> estados = new LinkedHashMap<>();
@@ -582,23 +643,22 @@ public class PqrsfServiceImpl implements PqrsfService {
                 estados.merge(normalizarEstado(p.getEstado()), 1L, Long::sum);
             }
             double cumplimiento = ps.isEmpty() ? 100.0 : Math.round(((double) (ps.size() - rojo) / ps.size()) * 1000.0) / 10.0;
-            lista.add(new ReporteSiauDTO.AreaReporteItemDTO(area, ps.size(), verde, amarillo, rojo, sol, cumplimiento, tipos, estados));
+            lista.add(new Grupo(area, ps.size(), verde, amarillo, rojo, sol, cumplimiento, tipos, estados));
         });
-        // Más solicitudes primero; "Sin área" siempre al final
-        lista.sort(Comparator.comparing((ReporteSiauDTO.AreaReporteItemDTO a) -> SIN_AREA.equals(a.area()))
-                .thenComparing(Comparator.comparingLong(ReporteSiauDTO.AreaReporteItemDTO::total).reversed())
-                .thenComparing(ReporteSiauDTO.AreaReporteItemDTO::area));
+        lista.sort(Comparator.comparing((Grupo g) -> sinValor.equals(g.nombre()))
+                .thenComparing(Comparator.comparingLong(Grupo::total).reversed())
+                .thenComparing(Grupo::nombre));
         return lista;
     }
 
     @Override
     @Transactional(readOnly = true)
-    public ReporteSiauDTO generarReporte(String fechaDesdeStr, String fechaHastaStr) {
-        List<Pqrsf> todas = pqrsfRepository.findAll();
+    public ReporteSiauDTO generarReporte(String fechaDesdeStr, String fechaHastaStr, java.util.Set<String> alcance) {
+        List<Pqrsf> todas = pqrsfRepository.findAll().stream().filter(p -> AlcanceSedes.visible(alcance, p.getSede())).toList();
 
-        LocalDate desde = (fechaDesdeStr != null && !fechaDesdeStr.trim().isEmpty()) 
+        LocalDate desde = (fechaDesdeStr != null && !fechaDesdeStr.trim().isEmpty())
                 ? LocalDate.parse(fechaDesdeStr.trim()) : null;
-        LocalDate hasta = (fechaHastaStr != null && !fechaHastaStr.trim().isEmpty()) 
+        LocalDate hasta = (fechaHastaStr != null && !fechaHastaStr.trim().isEmpty())
                 ? LocalDate.parse(fechaHastaStr.trim()) : null;
 
         List<Pqrsf> filtradas = todas.stream().filter(p -> {
@@ -698,6 +758,7 @@ public class PqrsfServiceImpl implements PqrsfService {
         respList.sort((a, b) -> Long.compare(b.getTotalAsignadas(), a.getTotalAsignadas()));
         reporte.setReportePorResponsable(respList);
         reporte.setReportePorArea(construirReportePorArea(filtradas, evaluaciones));
+        reporte.setReportePorSede(construirReportePorSede(filtradas, evaluaciones, alcance));
 
         return reporte;
     }
@@ -777,8 +838,8 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setFamSegundoApellido(p.getFamSegundoApellido());
         dto.setFamPrimerNombre(p.getFamPrimerNombre());
         dto.setFamSegundoNombre(p.getFamSegundoNombre());
-        dto.setFamNombreCompleto(p.getFamPrimerNombre() + " " + 
-                (p.getFamSegundoNombre() != null ? p.getFamSegundoNombre() + " " : "") + 
+        dto.setFamNombreCompleto(p.getFamPrimerNombre() + " " +
+                (p.getFamSegundoNombre() != null ? p.getFamSegundoNombre() + " " : "") +
                 p.getFamPrimerApellido() + " " + p.getFamSegundoApellido());
         dto.setFamTipoDocumento(p.getFamTipoDocumento());
         dto.setFamNumeroDocumento(p.getFamNumeroDocumento());
@@ -791,8 +852,8 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setPacSegundoApellido(p.getPacSegundoApellido());
         dto.setPacPrimerNombre(p.getPacPrimerNombre());
         dto.setPacSegundoNombre(p.getPacSegundoNombre());
-        dto.setPacNombreCompleto(p.getPacPrimerNombre() + " " + 
-                (p.getPacSegundoNombre() != null ? p.getPacSegundoNombre() + " " : "") + 
+        dto.setPacNombreCompleto(p.getPacPrimerNombre() + " " +
+                (p.getPacSegundoNombre() != null ? p.getPacSegundoNombre() + " " : "") +
                 p.getPacPrimerApellido() + " " + p.getPacSegundoApellido());
         dto.setPacTipoDocumento(p.getPacTipoDocumento());
         dto.setPacNumeroDocumento(p.getPacNumeroDocumento());
@@ -820,6 +881,7 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setEstado(p.getEstado());
         dto.setResponsableAsignado(p.getResponsableAsignado() != null && !p.getResponsableAsignado().isBlank() ? p.getResponsableAsignado() : SIN_ASIGNAR);
         dto.setArea(p.getArea());
+        dto.setSede(p.getSede());
         dto.setFechaActualizacion(p.getFechaActualizacion());
 
         // ==================== SEMAFORIZACIÓN AUTOMÁTICA POR NIVEL DE RIESGO ====================
