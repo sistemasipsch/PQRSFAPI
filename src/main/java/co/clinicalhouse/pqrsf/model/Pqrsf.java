@@ -128,6 +128,10 @@ public class Pqrsf {
     @Column(name = "responsable_asignado", length = 150)
     private String responsableAsignado = "Sin asignar";
 
+    /** Sede de la IPS (la elige el ciudadano en el formulario; si no, queda libre para asignarla desde el panel). */
+    @Column(length = 120)
+    private String sede;
+
     @Column(length = 120)
     private String area;
 
@@ -290,6 +294,8 @@ public class Pqrsf {
 
     public String getArea() { return area; }
     public void setArea(String area) { this.area = area; }
+    public String getSede() { return sede; }
+    public void setSede(String sede) { this.sede = sede; }
 
     public LocalDateTime getFechaActualizacion() { return fechaActualizacion; }
     public void setFechaActualizacion(LocalDateTime fechaActualizacion) { this.fechaActualizacion = fechaActualizacion; }

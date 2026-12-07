@@ -13,7 +13,7 @@ public class TrazaResponseDTO {
 
     public TrazaResponseDTO() {}
 
-    public TrazaResponseDTO(Long id, Long pqrsfId, String estadoAnterior, String estadoNuevo, 
+    public TrazaResponseDTO(Long id, Long pqrsfId, String estadoAnterior, String estadoNuevo,
                              String observacion, String usuarioResponsable, LocalDateTime fechaRegistro) {
         this.id = id;
         this.pqrsfId = pqrsfId;

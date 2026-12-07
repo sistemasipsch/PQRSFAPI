@@ -37,7 +37,7 @@ public class AuditoriaPqrsf {
 
     public AuditoriaPqrsf() {}
 
-    public AuditoriaPqrsf(String entidad, String entidadId, String accion, 
+    public AuditoriaPqrsf(String entidad, String entidadId, String accion,
                           String usuario, String ipOrigen, String navegadorAgente, String detalles) {
         this.entidad = entidad;
         this.entidadId = entidadId;

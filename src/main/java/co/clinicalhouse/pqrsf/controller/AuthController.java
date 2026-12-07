@@ -137,41 +137,24 @@ public class AuthController {
     }
 
     // =====================================================================
-    // MÓDULO DE USUARIOS: protegido por credenciales de Super Administrador
+    // MÓDULO DE USUARIOS: Super Administrador (todos) y coordinadores de sede (los de sus sedes).
+    // Eliminar sigue siendo exclusivo del Super Administrador.
     // =====================================================================
 
-    /**
-     * Habilita el módulo de Usuarios. Solo funciona con el correo y la contraseña de un
-     * Super Administrador activo; devuelve una autorización temporal (header X-Acceso-Usuarios).
-     */
-    @PostMapping("/usuarios/acceso")
-    public ResponseEntity<Map<String, Object>> accederUsuarios(
-            @RequestBody Map<String, String> credenciales,
-            Authentication auth,
-            HttpServletRequest request) {
-        return ResponseEntity.ok(accesoUsuarios.autorizar(
-                credenciales.get("correo"), credenciales.get("password"),
-                auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
-    }
-
-    /** Listar usuarios (requiere la autorización del módulo). */
+    /** Listar usuarios: todos (Super Admin) o los de sus sedes (coordinador de sede). */
     @GetMapping("/usuarios")
     public ResponseEntity<List<Usuario>> listarUsuarios(
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
             Authentication auth) {
-        accesoUsuarios.verificar(acceso, auth.getName());
-        return ResponseEntity.ok(authService.listarUsuarios());
+        return ResponseEntity.ok(authService.listarUsuarios(accesoUsuarios.alcance(auth.getName())));
     }
 
-    /** Crear usuario (requiere la autorización del módulo). */
+    /** Crear usuario (Super Admin, o coordinador de sede con sedes suyas). */
     @PostMapping("/usuarios")
     public ResponseEntity<?> crearUsuario(
             @RequestBody CrearUsuarioRequestDTO nuevo,
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(acceso, auth.getName());
-        Usuario creado = authService.crearUsuario(nuevo, superAdmin, auth.getName(), extraerIp(request));
+        Usuario creado = authService.crearUsuario(nuevo, accesoUsuarios.alcance(auth.getName()), extraerIp(request));
         return ResponseEntity.status(HttpStatus.CREATED).body(creado);
     }
 
@@ -189,43 +172,51 @@ public class AuthController {
         return ResponseEntity.ok(sesion);
     }
 
-    /** Activar o desactivar un usuario (requiere la autorización del módulo). */
+    /** Firma de correo del usuario de la sesión (Mi perfil). No pide la contraseña: no da acceso a nada. */
+    @PutMapping("/perfil/firma")
+    public ResponseEntity<LoginResponseDTO> actualizarFirma(
+            @RequestBody Map<String, String> firma,
+            Authentication auth,
+            HttpServletRequest request) {
+        return ResponseEntity.ok(authService.actualizarFirma(
+                auth.getName(), firma, extraerIp(request), request.getHeader("User-Agent")));
+    }
+
+    /** Activar o desactivar un usuario (Super Admin o coordinador de su sede). */
     @PutMapping("/usuarios/{id}/estado")
     public ResponseEntity<?> cambiarEstadoUsuario(
             @PathVariable Long id,
             @RequestBody Map<String, Boolean> payload,
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(acceso, auth.getName());
+        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName());
 
         Boolean activo = payload.get("activo");
         if (activo == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "El parámetro 'activo' es obligatorio."));
         }
-        String firma = superAdmin.equalsIgnoreCase(auth.getName()) ? superAdmin : superAdmin + " (sesión: " + auth.getName() + ")";
-        return ResponseEntity.ok(authService.cambiarEstadoUsuario(id, activo, firma, extraerIp(request)));
+        return ResponseEntity.ok(authService.cambiarEstadoUsuario(id, activo, alcance, extraerIp(request)));
     }
 
-    /** Editar un usuario (nombre, correo, cargo, área, rol) (requiere la autorización del módulo). */
+    /** Editar un usuario (nombre, correo, cargo, área, sedes, rol, firma) (Super Admin o coordinador de su sede). */
     @PutMapping("/usuarios/{id}")
     public ResponseEntity<?> editarUsuario(
             @PathVariable Long id,
-            @RequestBody Map<String, String> payload,
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
+            @RequestBody Map<String, Object> payload,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(acceso, auth.getName());
-        String firma = superAdmin.equalsIgnoreCase(auth.getName()) ? superAdmin : superAdmin + " (sesión: " + auth.getName() + ")";
+        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName());
         try {
             Usuario actualizado = authService.editarUsuario(
                     id,
-                    payload.get("nombre"),
-                    payload.get("correo"),
-                    payload.get("cargo"),
-                    payload.get("area"),
-                    payload.get("rol"),
-                    firma,
+                    texto(payload, "nombre"),
+                    texto(payload, "correo"),
+                    texto(payload, "cargo"),
+                    texto(payload, "area"),
+                    payload.get("sedes") instanceof List<?> l ? l.stream().map(String::valueOf).toList() : null,
+                    texto(payload, "rol"),
+                    payload.get("firma") instanceof Map<?, ?> f ? mapaTexto(f) : null,
+                    alcance,
                     extraerIp(request)
             );
             return ResponseEntity.ok(actualizado);
@@ -234,33 +225,41 @@ public class AuthController {
         }
     }
 
-    /** Cambiar la contraseña de un usuario (requiere la autorización del módulo). */
+    /** Cambiar la contraseña de un usuario (Super Admin o coordinador de su sede). */
     @PutMapping("/usuarios/{id}/password")
     public ResponseEntity<Usuario> cambiarPasswordUsuario(
             @PathVariable Long id,
             @RequestBody Map<String, String> payload,
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(acceso, auth.getName());
-        String firma = superAdmin.equalsIgnoreCase(auth.getName()) ? superAdmin : superAdmin + " (sesión: " + auth.getName() + ")";
-        return ResponseEntity.ok(authService.cambiarPasswordUsuario(id, payload.get("nuevoPassword"), firma, extraerIp(request)));
+        return ResponseEntity.ok(authService.cambiarPasswordUsuario(id, payload.get("nuevoPassword"),
+                accesoUsuarios.alcance(auth.getName()), extraerIp(request)));
     }
 
-    /** Eliminar usuario permanentemente (requiere la autorización del módulo). */
+    /** Eliminar usuario permanentemente (solo Super Administrador). */
     @DeleteMapping("/usuarios/{id}")
     public ResponseEntity<?> eliminarUsuario(
             @PathVariable Long id,
-            @RequestHeader(value = AccesoUsuariosService.HEADER, required = false) String acceso,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(acceso, auth.getName());
+        String superAdmin = accesoUsuarios.verificar(auth.getName());
         try {
             authService.eliminarUsuario(id, superAdmin, auth.getName(), extraerIp(request));
             return ResponseEntity.ok(Map.of("message", "Usuario eliminado exitosamente."));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         }
+    }
+
+    private static Map<String, String> mapaTexto(Map<?, ?> m) {
+        Map<String, String> r = new java.util.HashMap<>();
+        m.forEach((k, v) -> r.put(String.valueOf(k), v == null ? null : v.toString()));
+        return r;
+    }
+
+    private static String texto(Map<String, Object> m, String clave) {
+        Object v = m.get(clave);
+        return v == null ? null : v.toString();
     }
 
     private String extraerIp(HttpServletRequest request) {

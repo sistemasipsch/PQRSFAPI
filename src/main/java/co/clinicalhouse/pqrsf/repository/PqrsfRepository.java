@@ -30,4 +30,13 @@ public interface PqrsfRepository extends JpaRepository<Pqrsf, Long>, JpaSpecific
     @org.springframework.data.jpa.repository.Modifying
     @Query("UPDATE Pqrsf p SET p.responsableAsignado = 'Sin asignar', p.fechaActualizacion = CURRENT_TIMESTAMP WHERE LOWER(p.responsableAsignado) = LOWER(:nombre)")
     int reasignarResponsableASinAsignar(@org.springframework.data.repository.query.Param("nombre") String nombre);
+
+    /** Solicitudes de una sede (para no eliminar una sede en uso). */
+    long countBySedeIgnoreCase(String sede);
+
+    /** Al renombrar una sede se actualiza en los registros que la tenían. */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE Pqrsf x SET x.sede = :nueva WHERE LOWER(x.sede) = LOWER(:anterior)")
+    int renombrarSede(@org.springframework.data.repository.query.Param("anterior") String anterior,
+                      @org.springframework.data.repository.query.Param("nueva") String nueva);
 }

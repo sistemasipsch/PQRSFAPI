@@ -1,6 +1,7 @@
 package co.clinicalhouse.pqrsf.controller;
 
 import co.clinicalhouse.pqrsf.model.Area;
+import co.clinicalhouse.pqrsf.model.Sede;
 import co.clinicalhouse.pqrsf.model.Cargo;
 import co.clinicalhouse.pqrsf.security.Permiso;
 import co.clinicalhouse.pqrsf.security.PermisoService;
@@ -82,6 +83,40 @@ public class ConfiguracionController {
         return ResponseEntity.ok(Map.of("message", "Área eliminada."));
     }
 
+    // ------------------------------------------------------------------ Sedes
+    /** Pública: nombres de las sedes activas, para la lista de los formularios. */
+    @GetMapping("/sedes/activas")
+    public ResponseEntity<List<String>> sedesActivas() {
+        return ResponseEntity.ok(config.sedesActivas());
+    }
+
+    @GetMapping("/sedes")
+    public ResponseEntity<List<Sede>> listarSedes() {
+        return ResponseEntity.ok(config.listarSedes());
+    }
+
+    @PostMapping("/sedes")
+    public ResponseEntity<Sede> crearSede(@RequestBody Map<String, Object> body, Authentication auth, HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        return ResponseEntity.status(HttpStatus.CREATED).body(config.guardarSede(null, texto(body, "nombre"),
+                texto(body, "descripcion"), booleano(body, "activo"), auth.getName(), ip(request)));
+    }
+
+    @PutMapping("/sedes/{id}")
+    public ResponseEntity<Sede> editarSede(@PathVariable Long id, @RequestBody Map<String, Object> body, Authentication auth,
+                                           HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        return ResponseEntity.ok(config.guardarSede(id, texto(body, "nombre"), texto(body, "descripcion"),
+                booleano(body, "activo"), auth.getName(), ip(request)));
+    }
+
+    @DeleteMapping("/sedes/{id}")
+    public ResponseEntity<Map<String, String>> eliminarSede(@PathVariable Long id, Authentication auth, HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        config.eliminarSede(id, auth.getName(), ip(request));
+        return ResponseEntity.ok(Map.of("message", "Sede eliminada."));
+    }
+
     // ------------------------------------------------------------------ Cargos
     @GetMapping("/cargos")
     public ResponseEntity<List<Cargo>> listarCargos() {
@@ -125,10 +160,19 @@ public class ConfiguracionController {
         permisos.exigirSuperAdmin(auth);
         Object lista = body.get("permisos");
         List<String> codigos = lista instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
+        List<String> antes = permisos.codigosDeCargo(texto(body, "cargo"));
         String cargo = permisos.guardar(texto(body, "cargo"), codigos);
+        List<String> despues = permisos.codigosDeCargo(cargo);
+        // Detalle: qué permisos se otorgaron y cuáles se quitaron, con su nombre legible
+        java.util.function.Function<List<String>, String> nombres = l -> l.isEmpty() ? null : String.join(", ",
+                l.stream().map(c -> { try { return co.clinicalhouse.pqrsf.security.Permiso.valueOf(c).getDescripcion(); }
+                                      catch (IllegalArgumentException e) { return c; } }).toList());
         auditoria.registrar("SISTEMA", "PERMISOS-CARGO", "CONFIGURACION_PERMISOS", auth.getName(), ip(request), null,
-                "{\"cargo\":\"" + cargo.replace("\"", "'") + "\",\"permisos\":\""
-                        + String.join(",", permisos.codigosDeCargo(cargo)) + "\"}");
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("cargo", cargo)
+                        .cambio("Permisos otorgados", null, nombres.apply(despues.stream().filter(c -> !antes.contains(c)).toList()))
+                        .cambio("Permisos quitados", nombres.apply(antes.stream().filter(c -> !despues.contains(c)).toList()), null)
+                        .json());
         return ResponseEntity.ok(permisos.matriz());
     }
 

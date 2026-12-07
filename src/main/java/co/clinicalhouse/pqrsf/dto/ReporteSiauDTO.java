@@ -33,7 +33,7 @@ public class ReporteSiauDTO {
 
         public ResponsableReporteItemDTO() {}
 
-        public ResponsableReporteItemDTO(String responsable, long totalAsignadas, long solucionadas, 
+        public ResponsableReporteItemDTO(String responsable, long totalAsignadas, long solucionadas,
                                         long enProceso, long pendientes, long vencidas, double efectividadPorcentaje) {
             this.responsable = responsable;
             this.totalAsignadas = totalAsignadas;
@@ -119,6 +119,27 @@ public class ReporteSiauDTO {
 
     public List<AreaReporteItemDTO> getReportePorArea() { return reportePorArea; }
     public void setReportePorArea(List<AreaReporteItemDTO> reportePorArea) { this.reportePorArea = reportePorArea; }
+
+    // ==================== DISTRIBUCIÓN POR SEDE ====================
+    /**
+     * Desglose de las solicitudes del periodo por sede (las sedes activas que el usuario ve, aunque no tengan
+     * solicitudes, y "Sin sede" para las que llegaron sin una). Mismos indicadores que por área.
+     */
+    public record SedeReporteItemDTO(
+            String sede,
+            long total,
+            long enTermino,
+            long porVencer,
+            long vencidas,
+            long solucionadas,
+            double cumplimientoPorcentaje,
+            Map<String, Long> tipos,
+            Map<String, Long> estados) {}
+
+    private List<SedeReporteItemDTO> reportePorSede = new ArrayList<>();
+
+    public List<SedeReporteItemDTO> getReportePorSede() { return reportePorSede; }
+    public void setReportePorSede(List<SedeReporteItemDTO> reportePorSede) { this.reportePorSede = reportePorSede; }
 
     // ==================== DISTRIBUCIÓN POR RIESGO Y SERIES TEMPORALES ====================
     private Map<String, Long> distribucionRiesgo = new HashMap<>();

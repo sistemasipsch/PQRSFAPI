@@ -62,7 +62,10 @@ public class PermisoService {
      */
     @Transactional
     public void inicializar() {
+        limpiarPermisosEliminados();
         migrarPermisosReintegros();
+        migrarPermisosEncuestas();
+        migrarPermisosModales();
         for (Cargo c : cargoRepository.findAll()) {
             if (repository.findByCargoIgnoreCase(c.getNombre()).isEmpty()) {
                 sembrar(c.getNombre(), rolSugeridoPara(c.getNombre()));
@@ -89,6 +92,51 @@ public class PermisoService {
                 repository.save(new PermisoCargo(pc.getCargo(), Permiso.GESTIONAR_REINTEGROS.name()));
             }
         }
+    }
+
+    /**
+     * El permiso de Encuestas de satisfacción se agregó después de configurar los cargos.
+     * Mientras ningún cargo lo tenga, se otorga a los cargos que ven los reportes.
+     */
+    private void migrarPermisosEncuestas() {
+        List<PermisoCargo> todos = repository.findAll();
+        if (todos.stream().anyMatch(pc -> Permiso.VER_ENCUESTAS.name().equals(pc.getPermiso()))) return;
+        for (PermisoCargo pc : todos) {
+            if (Permiso.VER_REPORTES.name().equals(pc.getPermiso())) {
+                repository.save(new PermisoCargo(pc.getCargo(), Permiso.VER_ENCUESTAS.name()));
+            }
+        }
+    }
+
+    /**
+     * El permiso del módulo de Modales se agregó después de configurar los cargos.
+     * Mientras ningún cargo lo tenga, se otorga a los cargos que configuran los tiempos de respuesta (jefaturas).
+     */
+    private void migrarPermisosModales() {
+        List<PermisoCargo> todos = repository.findAll();
+        if (todos.stream().anyMatch(pc -> Permiso.GESTIONAR_MODALES.name().equals(pc.getPermiso()))) return;
+        for (PermisoCargo pc : todos) {
+            if (Permiso.CONFIGURAR_TIEMPOS.name().equals(pc.getPermiso())) {
+                repository.save(new PermisoCargo(pc.getCargo(), Permiso.GESTIONAR_MODALES.name()));
+            }
+        }
+    }
+
+    /**
+     * Otorga un permiso a todos los cargos ya configurados (y a los del catálogo).
+     * Se usa una sola vez al aparecer el permiso, para no quitarle a nadie lo que ya veía.
+     */
+    @Transactional
+    public void otorgarATodosLosCargos(Permiso permiso) {
+        Set<String> cargos = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        repository.findAll().forEach(pc -> cargos.add(pc.getCargo()));
+        cargoRepository.findAll().forEach(c -> cargos.add(c.getNombre()));
+        for (String cargo : cargos) {
+            boolean yaLoTiene = repository.findByCargoIgnoreCase(cargo).stream()
+                    .anyMatch(pc -> permiso.name().equals(pc.getPermiso()));
+            if (!yaLoTiene) repository.save(new PermisoCargo(cargo, permiso.name()));
+        }
+        recargar();
     }
 
     /** Permisos iniciales de un cargo nuevo (se llama al crearlo en Configuración → Cargos). */
@@ -142,6 +190,14 @@ public class PermisoService {
         }
         // Cargos configurados sin ningún permiso marcado también cuentan (lista vacía ≠ sin configurar)
         for (Cargo c : cargoRepository.findAll()) cache.putIfAbsent(clave(c.getNombre()), EnumSet.noneOf(Permiso.class));
+    }
+
+    /** Borra de la base los permisos que ya no existen en el sistema (p. ej. RESPONDER_WHATSAPP). */
+    private void limpiarPermisosEliminados() {
+        Set<String> vigentes = new java.util.HashSet<>();
+        for (Permiso p : Permiso.values()) vigentes.add(p.name());
+        repository.deleteAll(repository.findAll().stream().filter(pc -> !vigentes.contains(pc.getPermiso())).toList());
+        permisoRolRepository.deleteAll(permisoRolRepository.findAll().stream().filter(pr -> !vigentes.contains(pr.getPermiso())).toList());
     }
 
     private static void agregar(Set<Permiso> set, String codigo) {

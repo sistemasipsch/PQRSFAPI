@@ -39,7 +39,8 @@ backend/
 │   │   │   └── sla/            # Políticas de semáforo y cálculo de plazos
 │   │   └── resources/
 │   │       └── application.properties # Configuración centralizada de Spring Boot
-├── .env.example                # Plantilla de variables de entorno (sin secretos)
+├── .env.docker.example         # Plantilla de variables de entorno (sin secretos)
+├── Dockerfile, docker-compose.yml, Caddyfile  # Despliegue en el VPS (ver DOCKER.md)
 ├── pom.xml                     # Dependencias y configuración de Maven
 └── mvnw.cmd                    # Maven Wrapper para Windows
 ```
@@ -56,9 +57,10 @@ backend/
 
 ## ⚙️ Configuración del Entorno
 
-1. Copie el archivo de ejemplo para crear su archivo de configuración local:
+1. Copie la plantilla para crear su archivo de configuración local y, para desarrollo, cambie `DB_URL` a
+   `jdbc:postgresql://localhost:5432/pqrsf-siau`:
    ```bash
-   cp .env.example .env
+   cp .env.docker.example .env
    ```
 2. Abra `.env` y configure sus credenciales locales:
    - **DB_URL, DB_USER, DB_PASSWORD:** Parámetros de conexión a PostgreSQL.

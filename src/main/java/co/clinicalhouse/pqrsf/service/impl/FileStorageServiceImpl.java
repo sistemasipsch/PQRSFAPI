@@ -69,7 +69,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             }
 
             if (!EXTENSIONES_PERMITIDAS.contains(ext)) {
-                throw new IllegalArgumentException("El formato del archivo '" + filename + 
+                throw new IllegalArgumentException("El formato del archivo '" + filename +
                         "' no es compatible. Formatos permitidos: Word (.doc, .docx), PDF (.pdf), Imágenes (.jpg, .jpeg, .png).");
             }
         }

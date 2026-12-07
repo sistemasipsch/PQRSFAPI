@@ -4,14 +4,10 @@ package co.clinicalhouse.pqrsf.security;
 public class AccesoUsuariosException extends RuntimeException {
 
     public enum Motivo {
-        /** Correo o contraseña incorrectos. */
-        CREDENCIALES_INVALIDAS,
-        /** Credenciales correctas pero la cuenta no es Super Administrador. */
+        /** La sesión no es de un Super Administrador activo. */
         NO_SUPER_ADMIN,
-        /** Demasiados intentos fallidos: bloqueo temporal. */
-        BLOQUEADO,
-        /** Falta la autorización del módulo o expiró. */
-        ACCESO_REQUERIDO
+        /** Coordinador de sede que intenta administrar un usuario o datos fuera de sus sedes o permisos. */
+        FUERA_DE_ALCANCE
     }
 
     private final Motivo motivo;

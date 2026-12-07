@@ -29,7 +29,11 @@ public class ReintegroController {
     private final ReintegroService service;
     private final PermisoService permisos;
 
-    public ReintegroController(ReintegroService service, PermisoService permisos) {
+    private final co.clinicalhouse.pqrsf.security.AlcanceSedes sedes;
+
+    public ReintegroController(ReintegroService service, PermisoService permisos,
+                               co.clinicalhouse.pqrsf.security.AlcanceSedes sedes) {
+        this.sedes = sedes;
         this.service = service;
         this.permisos = permisos;
     }
@@ -60,23 +64,25 @@ public class ReintegroController {
     public ResponseEntity<Page<ReintegroResponseDTO>> listar(
             @RequestParam(required = false) String estado,
             @RequestParam(required = false) String responsable,
+            @RequestParam(required = false) String sede,
             @RequestParam(required = false) String termino,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "15") int size,
             Authentication auth) {
         permisos.exigir(auth, Permiso.VER_REINTEGROS);
-        return ResponseEntity.ok(service.listar(estado, responsable, termino, page, size));
+        return ResponseEntity.ok(service.listar(estado, responsable, sede, termino, page, size, sedes.de(auth)));
     }
 
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Long>> estadisticas(Authentication auth) {
         permisos.exigir(auth, Permiso.VER_REINTEGROS);
-        return ResponseEntity.ok(service.estadisticas());
+        return ResponseEntity.ok(service.estadisticas(sedes.de(auth)));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<ReintegroResponseDTO> detalle(@PathVariable Long id, Authentication auth, HttpServletRequest request) {
         permisos.exigir(auth, Permiso.VER_REINTEGROS);
+        sedes.exigir(auth, service.sedeDe(id));
         return ResponseEntity.ok(service.detalle(id, auth.getName(), extraerIp(request)));
     }
 
@@ -87,6 +93,7 @@ public class ReintegroController {
             Authentication auth,
             HttpServletRequest request) {
         permisos.exigir(auth, Permiso.GESTIONAR_REINTEGROS);
+        sedes.exigir(auth, service.sedeDe(id));
         return ResponseEntity.ok(service.cambiarEstado(id, payload.get("nuevoEstado"), payload.get("observacion"),
                 auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
     }
@@ -98,7 +105,22 @@ public class ReintegroController {
             Authentication auth,
             HttpServletRequest request) {
         permisos.exigir(auth, Permiso.GESTIONAR_REINTEGROS);
+        sedes.exigir(auth, service.sedeDe(id));
         return ResponseEntity.ok(service.asignarResponsable(id, payload.get("responsable"),
+                auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
+    }
+
+    /** Asignar (o quitar) la sede del reintegro; solo a una sede que el usuario ve. */
+    @PutMapping("/{id}/sede")
+    public ResponseEntity<ReintegroResponseDTO> asignarSede(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload,
+            Authentication auth,
+            HttpServletRequest request) {
+        permisos.exigir(auth, Permiso.GESTIONAR_REINTEGROS);
+        sedes.exigir(auth, service.sedeDe(id));
+        sedes.exigir(auth, payload.get("sede"));
+        return ResponseEntity.ok(service.asignarSede(id, payload.get("sede"),
                 auth.getName(), extraerIp(request), request.getHeader("User-Agent")));
     }
 

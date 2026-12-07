@@ -31,7 +31,66 @@ public class Reintegro {
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
 
+    // Personas de la solicitud: tipo (NATURAL | JURIDICA) y nombre por partes.
+    // Las columnas *_nombre / *_representante_legal guardan el nombre completo (o la razón social) armado
+    // a partir de las partes, para correos, listados, búsquedas y solicitudes radicadas antes de separar los campos.
+
+    @Column(name = "pagador_tipo_persona", length = 10)
+    private String pagadorTipoPersona;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "primerApellido", column = @Column(name = "pagador_primer_apellido", length = 60)),
+            @AttributeOverride(name = "segundoApellido", column = @Column(name = "pagador_segundo_apellido", length = 60)),
+            @AttributeOverride(name = "primerNombre", column = @Column(name = "pagador_primer_nombre", length = 60)),
+            @AttributeOverride(name = "segundoNombre", column = @Column(name = "pagador_segundo_nombre", length = 60))
+    })
+    private NombrePersona pagador;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "primerApellido", column = @Column(name = "pagador_rep_primer_apellido", length = 60)),
+            @AttributeOverride(name = "segundoApellido", column = @Column(name = "pagador_rep_segundo_apellido", length = 60)),
+            @AttributeOverride(name = "primerNombre", column = @Column(name = "pagador_rep_primer_nombre", length = 60)),
+            @AttributeOverride(name = "segundoNombre", column = @Column(name = "pagador_rep_segundo_nombre", length = 60))
+    })
+    private NombrePersona pagadorRepresentante;
+
+    @Column(name = "tercero_tipo_persona", length = 10)
+    private String terceroTipoPersona;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "primerApellido", column = @Column(name = "tercero_primer_apellido", length = 60)),
+            @AttributeOverride(name = "segundoApellido", column = @Column(name = "tercero_segundo_apellido", length = 60)),
+            @AttributeOverride(name = "primerNombre", column = @Column(name = "tercero_primer_nombre", length = 60)),
+            @AttributeOverride(name = "segundoNombre", column = @Column(name = "tercero_segundo_nombre", length = 60))
+    })
+    private NombrePersona tercero;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "primerApellido", column = @Column(name = "tercero_rep_primer_apellido", length = 60)),
+            @AttributeOverride(name = "segundoApellido", column = @Column(name = "tercero_rep_segundo_apellido", length = 60)),
+            @AttributeOverride(name = "primerNombre", column = @Column(name = "tercero_rep_primer_nombre", length = 60)),
+            @AttributeOverride(name = "segundoNombre", column = @Column(name = "tercero_rep_segundo_nombre", length = 60))
+    })
+    private NombrePersona terceroRepresentante;
+
+    @Column(name = "titular_tipo_persona", length = 10)
+    private String titularTipoPersona;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "primerApellido", column = @Column(name = "titular_primer_apellido", length = 60)),
+            @AttributeOverride(name = "segundoApellido", column = @Column(name = "titular_segundo_apellido", length = 60)),
+            @AttributeOverride(name = "primerNombre", column = @Column(name = "titular_primer_nombre", length = 60)),
+            @AttributeOverride(name = "segundoNombre", column = @Column(name = "titular_segundo_nombre", length = 60))
+    })
+    private NombrePersona titular;
+
     // 1. Datos de quien realizó el pago
+    /** Nombre completo (persona natural) o razón social (persona jurídica). */
     @Column(name = "pagador_nombre", nullable = false, length = 200)
     private String pagadorNombre;
 
@@ -74,6 +133,7 @@ public class Reintegro {
     private String terceroNumeroDocumento;
 
     // 4. Forma de pago (transferencia)
+    /** Nombre completo (persona natural) o razón social (persona jurídica). */
     @Column(name = "titular_nombre", nullable = false, length = 200)
     private String titularNombre;
 
@@ -106,6 +166,10 @@ public class Reintegro {
     @Column(nullable = false, length = 30)
     private String estado = "radicado";
 
+    /** Sede de la IPS (la elige el ciudadano en el formulario; si no, queda libre para asignarla desde el panel). */
+    @Column(length = 120)
+    private String sede;
+
     @Column(name = "responsable_asignado", length = 150)
     private String responsableAsignado = "Sin asignar";
 
@@ -137,6 +201,22 @@ public class Reintegro {
     public void setFechaRadicacion(LocalDateTime fechaRadicacion) { this.fechaRadicacion = fechaRadicacion; }
     public LocalDateTime getFechaActualizacion() { return fechaActualizacion; }
     public void setFechaActualizacion(LocalDateTime fechaActualizacion) { this.fechaActualizacion = fechaActualizacion; }
+    public String getPagadorTipoPersona() { return pagadorTipoPersona; }
+    public void setPagadorTipoPersona(String v) { this.pagadorTipoPersona = v; }
+    public NombrePersona getPagador() { return pagador; }
+    public void setPagador(NombrePersona v) { this.pagador = v; }
+    public NombrePersona getPagadorRepresentante() { return pagadorRepresentante; }
+    public void setPagadorRepresentante(NombrePersona v) { this.pagadorRepresentante = v; }
+    public String getTerceroTipoPersona() { return terceroTipoPersona; }
+    public void setTerceroTipoPersona(String v) { this.terceroTipoPersona = v; }
+    public NombrePersona getTercero() { return tercero; }
+    public void setTercero(NombrePersona v) { this.tercero = v; }
+    public NombrePersona getTerceroRepresentante() { return terceroRepresentante; }
+    public void setTerceroRepresentante(NombrePersona v) { this.terceroRepresentante = v; }
+    public String getTitularTipoPersona() { return titularTipoPersona; }
+    public void setTitularTipoPersona(String v) { this.titularTipoPersona = v; }
+    public NombrePersona getTitular() { return titular; }
+    public void setTitular(NombrePersona v) { this.titular = v; }
     public String getPagadorNombre() { return pagadorNombre; }
     public void setPagadorNombre(String pagadorNombre) { this.pagadorNombre = pagadorNombre; }
     public String getPagadorRepresentanteLegal() { return pagadorRepresentanteLegal; }
@@ -185,6 +265,8 @@ public class Reintegro {
     public void setEstado(String estado) { this.estado = estado; }
     public String getResponsableAsignado() { return responsableAsignado; }
     public void setResponsableAsignado(String responsableAsignado) { this.responsableAsignado = responsableAsignado; }
+    public String getSede() { return sede; }
+    public void setSede(String sede) { this.sede = sede; }
     public List<ReintegroAdjunto> getAdjuntos() { return adjuntos; }
     public List<ReintegroTraza> getTrazas() { return trazas; }
 }

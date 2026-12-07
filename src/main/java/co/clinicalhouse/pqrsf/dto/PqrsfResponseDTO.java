@@ -57,6 +57,9 @@ public class PqrsfResponseDTO {
     private String area;
     public String getArea() { return area; }
     public void setArea(String area) { this.area = area; }
+    private String sede;
+    public String getSede() { return sede; }
+    public void setSede(String sede) { this.sede = sede; }
     private long diasTranscurridos;
     private long diasRestantes;
     private String nivelSemaforo;
