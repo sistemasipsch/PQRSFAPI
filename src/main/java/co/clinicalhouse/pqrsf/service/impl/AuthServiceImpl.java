@@ -370,11 +370,11 @@ public class AuthServiceImpl implements AuthService {
 
         // 5. Rol
         if (rol != null && !rol.isBlank()) {
-            String r = rol.trim().toUpperCase();
-            if (!co.clinicalhouse.pqrsf.security.PermisoService.ROLES_VALIDOS.contains(r)) {
-                throw new IllegalArgumentException("Rol no válido.");
-            }
-            if (!r.equals(usuario.getRol())) {
+            String r = rol.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!r.equalsIgnoreCase(usuario.getRol())) {
+                // Al cambiar de rol, el nuevo debe existir y estar activo (si no cambia, se respeta aunque esté inactivo)
+                r = permisoService.rolActivo(r)
+                        .orElseThrow(() -> new IllegalArgumentException("El rol seleccionado no existe o está inactivo."));
                 if ("admin@clinicalhouse.co".equalsIgnoreCase(usuario.getCorreo())) {
                     throw new IllegalArgumentException("No se puede cambiar el rol de la cuenta principal del Super Administrador.");
                 }
@@ -406,7 +406,7 @@ public class AuthServiceImpl implements AuthService {
         if (cambios.length() == 0) return usuario;
 
         // Un coordinador no puede dejar al usuario fuera de sus sedes ni con más permisos que los suyos
-        alcance.validarDatos(usuario.getRol(), usuario.getCargo(), usuario.getSedes());
+        alcance.validarDatos(usuario.getRol(), usuario.getSedes());
 
         usuario.setActualizadoEl(LocalDateTime.now());
         Usuario guardado = usuarioRepository.save(usuario);
@@ -547,11 +547,10 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalArgumentException("La contraseña inicial debe tener al menos 6 caracteres.");
         }
 
-        String rol = nuevo.getRol() != null && !nuevo.getRol().isBlank() ? nuevo.getRol().trim().toUpperCase()
+        String pedido = nuevo.getRol() != null && !nuevo.getRol().isBlank() ? nuevo.getRol()
                 : (alcance.esSuperAdmin() ? "JEFE_SIAU" : "FUNCIONARIO_SIAU");
-        if (!co.clinicalhouse.pqrsf.security.PermisoService.ROLES_VALIDOS.contains(rol)) {
-            throw new IllegalArgumentException("El rol seleccionado no es válido.");
-        }
+        String rol = permisoService.rolActivo(pedido)
+                .orElseThrow(() -> new IllegalArgumentException("El rol seleccionado no existe o está inactivo."));
 
         nuevo.setNombre(nuevo.getNombre().trim());
         nuevo.setCorreo(correoLimpio);
@@ -561,7 +560,7 @@ public class AuthServiceImpl implements AuthService {
         nuevo.setArea(configuracionService.validarArea(request.getArea()));
         nuevo.setSedes(configuracionService.validarSedes(request.getSedes()));
         // Un coordinador solo crea usuarios de sus sedes y sin más permisos que los suyos
-        alcance.validarDatos(nuevo.getRol(), nuevo.getCargo(), nuevo.getSedes());
+        alcance.validarDatos(nuevo.getRol(), nuevo.getSedes());
         aplicarFirma(nuevo, request.getFirma());
         nuevo.setPassword(passwordEncoder.encode(nuevo.getPassword()));
         nuevo.setActivo(true);

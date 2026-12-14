@@ -4,7 +4,7 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * Funcionalidades del panel que se pueden habilitar o quitar por rol desde Configuración → Permisos.
+ * Funcionalidades del panel que se habilitan o quitan a cada rol desde Configuración → Permisos.
  * El SUPER_ADMIN siempre tiene todas; Áreas, Cargos y Permisos son exclusivas del SUPER_ADMIN.
  * El módulo de Usuarios es del SUPER_ADMIN y, limitado a sus sedes, de quien tenga GESTIONAR_USUARIOS_SEDE.
  */
@@ -36,8 +36,6 @@ public enum Permiso {
     public String getDescripcion() { return descripcion; }
     public String getGrupo() { return grupo; }
 
-    /** Roles cuyas funcionalidades se configuran (el SUPER_ADMIN no se configura: tiene todo). */
-    public static final String[] ROLES_CONFIGURABLES = {"JEFE_SIAU", "FUNCIONARIO_SIAU"};
 
     /** Permisos con los que arranca cada rol la primera vez. */
     public static Set<Permiso> predeterminados(String rol) {

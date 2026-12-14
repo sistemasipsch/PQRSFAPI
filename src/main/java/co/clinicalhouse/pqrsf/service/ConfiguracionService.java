@@ -92,7 +92,7 @@ public class ConfiguracionService {
         if (sedeRepository.count() == 0) {
             SEDES_INICIALES.forEach(n -> sedeRepository.save(new Sede(n, null)));
             // Primera vez con sedes: nadie pierde lo que veía hasta que el Super Admin asigne sedes y ajuste permisos
-            permisoService.otorgarATodosLosCargos(co.clinicalhouse.pqrsf.security.Permiso.VER_TODAS_SEDES);
+            permisoService.otorgarATodosLosRoles(co.clinicalhouse.pqrsf.security.Permiso.VER_TODAS_SEDES);
         }
         aplicarSla();
     }
@@ -356,10 +356,6 @@ public class ConfiguracionService {
         if (anterior != null && !anterior.equals(limpio)) {
             usuarioRepository.findAll().stream().filter(u -> anterior.equalsIgnoreCase(u.getCargo()))
                     .forEach(u -> { u.setCargo(limpio); usuarioRepository.save(u); });
-            permisoService.renombrarCargo(anterior, limpio); // los permisos siguen al cargo
-        }
-        if (anterior == null) {
-            permisoService.crearCargo(limpio); // permisos iniciales del cargo nuevo
         }
 
         auditoriaService.registrar("SISTEMA", "CARGO-" + guardado.getId(), id == null ? "CREACION_CARGO" : "EDICION_CARGO",
@@ -385,7 +381,6 @@ public class ConfiguracionService {
                     + " usuario(s). Cámbieles el cargo o desactívelo en lugar de eliminarlo.");
         }
         cargoRepository.delete(cargo);
-        permisoService.eliminarCargo(cargo.getNombre());
         auditoriaService.registrar("SISTEMA", "CARGO-" + id, "ELIMINACION_CARGO", usuario, ip, null,
                 "{\"cargo\":\"" + cargo.getNombre().replace("\"", "'") + "\"}");
     }
