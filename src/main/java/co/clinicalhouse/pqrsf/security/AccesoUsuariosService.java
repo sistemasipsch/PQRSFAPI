@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
  *   <li><b>Coordinador de sede</b> (cargo con {@link Permiso#GESTIONAR_USUARIOS_SEDE} y al menos una sede):
  *       solo los usuarios cuyas sedes son todas suyas. Puede crearlos, editarlos, activarlos/desactivarlos y
  *       cambiarles la contraseña, pero no eliminarlos, no crear Super Administradores y no otorgar
- *       más permisos de los que él mismo tiene (el cargo que asigna debe tener un subconjunto de los suyos).</li>
+ *       más permisos de los que él mismo tiene (el rol que asigna debe tener un subconjunto de los suyos).</li>
  * </ul>
  */
 @Service
@@ -70,7 +70,7 @@ public class AccesoUsuariosService {
          * Valida los datos con que quedará un usuario creado o editado por un coordinador.
          * Las sedes ya vienen validadas contra el catálogo.
          */
-        public void validarDatos(String rol, String cargo, Collection<String> sedesUsuario) {
+        public void validarDatos(String rol, Collection<String> sedesUsuario) {
             if (superAdmin) return;
             if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(rol)) {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE, "Solo un Super Administrador puede asignar ese rol.");
@@ -82,10 +82,10 @@ public class AccesoUsuariosService {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE,
                         "Solo puede asignar sus sedes: " + String.join(", ", gestor.getSedes()) + ".");
             }
-            if (!permisosGestor.containsAll(permisos.permisosDe(rol, cargo))) {
+            if (!permisosGestor.containsAll(permisos.permisosDe(rol))) {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE,
-                        "El cargo «" + (cargo == null ? "Funcionario SIAU" : cargo)
-                                + "» tiene permisos que usted no tiene. Elija otro cargo o pídaselo a un Super Administrador.");
+                        "El rol «" + permisos.nombreDeRol(rol)
+                                + "» tiene permisos que usted no tiene. Elija otro rol o pídaselo a un Super Administrador.");
             }
         }
 

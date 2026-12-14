@@ -20,7 +20,7 @@ public class InicializadorConfiguracion implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        configuracionService.inicializar(); // primero el catálogo de cargos…
-        permisoService.inicializar();       // …luego los permisos de cada cargo
+        configuracionService.inicializar(); // primero los catálogos (cargos, áreas, sedes)…
+        permisoService.inicializar();       // …luego los roles y sus permisos
     }
 }

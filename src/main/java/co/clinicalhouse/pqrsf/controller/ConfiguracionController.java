@@ -3,6 +3,7 @@ package co.clinicalhouse.pqrsf.controller;
 import co.clinicalhouse.pqrsf.model.Area;
 import co.clinicalhouse.pqrsf.model.Sede;
 import co.clinicalhouse.pqrsf.model.Cargo;
+import co.clinicalhouse.pqrsf.model.Rol;
 import co.clinicalhouse.pqrsf.security.Permiso;
 import co.clinicalhouse.pqrsf.security.PermisoService;
 import co.clinicalhouse.pqrsf.service.AuditoriaService;
@@ -145,31 +146,60 @@ public class ConfiguracionController {
         return ResponseEntity.ok(Map.of("message", "Cargo eliminado."));
     }
 
-    // ------------------------------------------------------------------ Permisos por cargo
+    // ------------------------------------------------------------------ Roles
+    /** Catálogo de roles (para las listas al crear o editar usuarios). */
+    @GetMapping("/roles")
+    public ResponseEntity<List<Rol>> listarRoles() {
+        return ResponseEntity.ok(permisos.listarRoles());
+    }
+
+    /** Body: { "nombre": "Auditor", "descripcion": "...", "copiarDe": "FUNCIONARIO_SIAU" (opcional) } */
+    @PostMapping("/roles")
+    public ResponseEntity<Rol> crearRol(@RequestBody Map<String, Object> body, Authentication auth, HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        return ResponseEntity.status(HttpStatus.CREATED).body(permisos.guardarRol(null, texto(body, "nombre"),
+                texto(body, "descripcion"), booleano(body, "activo"), texto(body, "copiarDe"), auth.getName(), ip(request)));
+    }
+
+    @PutMapping("/roles/{id}")
+    public ResponseEntity<Rol> editarRol(@PathVariable Long id, @RequestBody Map<String, Object> body, Authentication auth,
+                                         HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        return ResponseEntity.ok(permisos.guardarRol(id, texto(body, "nombre"), texto(body, "descripcion"),
+                booleano(body, "activo"), null, auth.getName(), ip(request)));
+    }
+
+    @DeleteMapping("/roles/{id}")
+    public ResponseEntity<Map<String, String>> eliminarRol(@PathVariable Long id, Authentication auth, HttpServletRequest request) {
+        permisos.exigirSuperAdmin(auth);
+        permisos.eliminarRol(id, auth.getName(), ip(request));
+        return ResponseEntity.ok(Map.of("message", "Rol eliminado."));
+    }
+
+    // ------------------------------------------------------------------ Permisos por rol
     @GetMapping("/permisos")
     public ResponseEntity<Map<String, Object>> matrizPermisos(Authentication auth) {
         permisos.exigirSuperAdmin(auth);
         return ResponseEntity.ok(permisos.matriz());
     }
 
-    /** Body: { "cargo": "Gestora de Calidad SIAU", "permisos": ["VER_PQRSF", ...] } */
+    /** Body: { "rol": "FUNCIONARIO_SIAU", "permisos": ["VER_PQRSF", ...] } */
     @PutMapping("/permisos")
-    @SuppressWarnings("unchecked")
     public ResponseEntity<Map<String, Object>> guardarPermisos(@RequestBody Map<String, Object> body,
                                                                Authentication auth, HttpServletRequest request) {
         permisos.exigirSuperAdmin(auth);
         Object lista = body.get("permisos");
         List<String> codigos = lista instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
-        List<String> antes = permisos.codigosDeCargo(texto(body, "cargo"));
-        String cargo = permisos.guardar(texto(body, "cargo"), codigos);
-        List<String> despues = permisos.codigosDeCargo(cargo);
+        List<String> antes = permisos.codigosDeRol(texto(body, "rol"));
+        String rol = permisos.guardar(texto(body, "rol"), codigos);
+        List<String> despues = permisos.codigosDeRol(rol);
         // Detalle: qué permisos se otorgaron y cuáles se quitaron, con su nombre legible
         java.util.function.Function<List<String>, String> nombres = l -> l.isEmpty() ? null : String.join(", ",
                 l.stream().map(c -> { try { return co.clinicalhouse.pqrsf.security.Permiso.valueOf(c).getDescripcion(); }
                                       catch (IllegalArgumentException e) { return c; } }).toList());
-        auditoria.registrar("SISTEMA", "PERMISOS-CARGO", "CONFIGURACION_PERMISOS", auth.getName(), ip(request), null,
+        auditoria.registrar("SISTEMA", "PERMISOS-ROL", "CONFIGURACION_PERMISOS", auth.getName(), ip(request), null,
                 new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
-                        .dato("cargo", cargo)
+                        .dato("rol", permisos.nombreDeRol(rol))
                         .cambio("Permisos otorgados", null, nombres.apply(despues.stream().filter(c -> !antes.contains(c)).toList()))
                         .cambio("Permisos quitados", nombres.apply(antes.stream().filter(c -> !despues.contains(c)).toList()), null)
                         .json());
