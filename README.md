@@ -23,7 +23,6 @@ backend/
 ├── database/                   # Scripts SQL de esquema, migraciones y diccionario de datos
 │   ├── init_database.sql       # Creación de tablas, secuencias, funciones y disparadores
 │   ├── migration_v2.sql        # Migraciones de campos y esquemas
-│   ├── update_responsables.sql # Actualización y mantenimiento de usuarios
 │   └── diccionario_datos.md    # Diccionario técnico de tablas y columnas
 ├── src/
 │   ├── main/
