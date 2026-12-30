@@ -25,7 +25,8 @@ import java.util.Optional;
  *   <li>La imagen se guarda en la base en base64, tal cual se subió (sin pérdida de calidad).</li>
  *   <li>Inhabilitar = borrado lógico (queda guardado para volver a habilitarlo).</li>
  *   <li>Eliminar = borrado físico: solo para modales inhabilitados; la imagen se borra en cascada.</li>
- *   <li>Habilitar un modal inhabilita el que estuviera habilitado en el mismo formulario.</li>
+ *   <li>Un modal es general (todas las sedes) o de una sede. Habilitarlo inhabilita el que estuviera habilitado en el mismo
+ *       formulario y la misma sede.</li>
  * </ul>
  * Todas las acciones quedan en la auditoría (entidad MODAL).
  */
@@ -40,9 +41,11 @@ public class ModalService {
     private final ModalFormularioRepository repository;
     private final ModalImagenRepository imagenRepository;
     private final AuditoriaService auditoria;
+    private final ConfiguracionService configuracion;
 
     public ModalService(ModalFormularioRepository repository, ModalImagenRepository imagenRepository,
-                        AuditoriaService auditoria) {
+                        AuditoriaService auditoria, ConfiguracionService configuracion) {
+        this.configuracion = configuracion;
         this.repository = repository;
         this.imagenRepository = imagenRepository;
         this.auditoria = auditoria;
@@ -52,11 +55,14 @@ public class ModalService {
     // FORMULARIO PÚBLICO
     // =====================================================================
 
-    /** Modal habilitado de un formulario, con su imagen lista para mostrar (data URL). */
+    /** Modal habilitado de un formulario, con su imagen lista para mostrar (data URL). {@code sede} null = el general. */
     @Transactional(readOnly = true)
-    public Optional<Map<String, Object>> publicoDe(String formulario) {
+    public Optional<Map<String, Object>> publicoDe(String formulario, String sede) {
         String f = formulario(formulario);
-        return repository.findFirstByFormularioAndActivoTrueOrderByFechaActualizacionDesc(f).flatMap(m ->
+        Optional<ModalFormulario> habilitado = StringUtils.hasText(sede)
+                ? repository.findFirstByFormularioAndSedeIgnoreCaseAndActivoTrueOrderByFechaActualizacionDesc(f, sede.trim())
+                : repository.findFirstByFormularioAndSedeIsNullAndActivoTrueOrderByFechaActualizacionDesc(f);
+        return habilitado.flatMap(m ->
                 imagenRepository.findById(m.getId()).map(img -> {
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("id", m.getId());
@@ -72,9 +78,15 @@ public class ModalService {
     // =====================================================================
 
     @Transactional(readOnly = true)
-    public List<ModalResponseDTO> listar() {
+    public List<ModalResponseDTO> listar(java.util.Set<String> alcance) {
         return repository.findAllByOrderByFormularioAscActivoDescFechaActualizacionDesc().stream()
-                .map(ModalResponseDTO::de).toList();
+                .filter(m -> co.clinicalhouse.pqrsf.security.AlcanceSedes.visible(alcance, m.getSede())).map(ModalResponseDTO::de).toList();
+    }
+
+    /** Sede del modal; null si es general. */
+    @Transactional(readOnly = true)
+    public String sedeDe(Long id) {
+        return buscar(id).getSede();
     }
 
     @Transactional(readOnly = true)
@@ -85,7 +97,7 @@ public class ModalService {
     }
 
     @Transactional
-    public ModalResponseDTO crear(MultipartFile archivo, String titulo, String formulario, Integer anchoPorcentaje,
+    public ModalResponseDTO crear(MultipartFile archivo, String titulo, String formulario, String sede, Integer anchoPorcentaje,
                                   boolean activar, String usuario, String ip, String agente) {
         if (archivo == null || archivo.isEmpty()) {
             throw new IllegalArgumentException("Seleccione la imagen del modal.");
@@ -104,6 +116,7 @@ public class ModalService {
         ModalFormulario m = new ModalFormulario();
         m.setTitulo(titulo(titulo));
         m.setFormulario(formulario(formulario));
+        m.setSede(configuracion.validarSede(sede));
         m.setAnchoPorcentaje(ancho(anchoPorcentaje));
         m.setActivo(false);
         m.setNombreArchivo(nombreArchivo(archivo.getOriginalFilename()));
@@ -120,7 +133,7 @@ public class ModalService {
     }
 
     @Transactional
-    public ModalResponseDTO editar(Long id, String titulo, String formulario, Integer anchoPorcentaje,
+    public ModalResponseDTO editar(Long id, String titulo, String formulario, String sede, Integer anchoPorcentaje,
                                    String usuario, String ip, String agente) {
         ModalFormulario m = buscar(id);
         String formularioAnterior = m.getFormulario();
@@ -128,6 +141,8 @@ public class ModalService {
         Integer antesAncho = m.getAnchoPorcentaje();
         m.setTitulo(titulo(titulo));
         m.setFormulario(formulario(formulario));
+        String antesSede = m.getSede();
+        if (sede == null || !sede.trim().equalsIgnoreCase(antesSede)) m.setSede(configuracion.validarSede(sede));
         m.setAnchoPorcentaje(ancho(anchoPorcentaje));
         tocar(m, usuario);
         repository.save(m);
@@ -135,10 +150,11 @@ public class ModalService {
                 .dato("titulo", m.getTitulo())
                 .cambio("Nombre", antesTitulo, m.getTitulo())
                 .cambio("Formulario", formularioAnterior, m.getFormulario())
+                .cambio("Sede", nombreSede(antesSede), nombreSede(m.getSede()))
                 .cambio("Tamaño en pantalla", antesAncho + "%", m.getAnchoPorcentaje() + "%")
                 .json());
-        // Si pasó a otro formulario estando habilitado, ese formulario no puede quedar con dos modales
-        if (Boolean.TRUE.equals(m.getActivo()) && !m.getFormulario().equals(formularioAnterior)) {
+        // Si pasó a otro formulario o sede estando habilitado, allá no pueden quedar dos
+        if (Boolean.TRUE.equals(m.getActivo()) && !(m.getFormulario().equals(formularioAnterior) && java.util.Objects.equals(m.getSede(), antesSede))) {
             inhabilitarOtros(m, usuario, ip, agente);
         }
         return ModalResponseDTO.de(m);
@@ -184,10 +200,10 @@ public class ModalService {
         auditoria.registrar("MODAL", codigo(m), "HABILITACION_MODAL", usuario, ip, agente, detalle(m));
     }
 
-    /** Un formulario muestra un solo modal: los demás habilitados de ese formulario se inhabilitan. */
+    /** Un formulario muestra un solo modal general y uno por sede: los demás habilitados de esa misma sede se inhabilitan. */
     private void inhabilitarOtros(ModalFormulario m, String usuario, String ip, String agente) {
         for (ModalFormulario otro : repository.findByFormularioAndActivoTrue(m.getFormulario())) {
-            if (otro.getId().equals(m.getId())) continue;
+            if (otro.getId().equals(m.getId()) || !java.util.Objects.equals(otro.getSede(), m.getSede())) continue;
             otro.setActivo(false);
             tocar(otro, usuario);
             repository.save(otro);
@@ -210,7 +226,7 @@ public class ModalService {
     }
 
     /** Tipo real de la imagen según sus primeros bytes (no se confía en la extensión del archivo). */
-    private static String tipoImagen(byte[] b) {
+    static String tipoImagen(byte[] b) {
         if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
         if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return "image/jpeg";
         if (b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
@@ -244,13 +260,17 @@ public class ModalService {
         return v.length() > 200 ? v.substring(v.length() - 200) : v;
     }
 
+    private static String nombreSede(String sede) {
+        return sede == null ? "Todas las sedes" : sede;
+    }
+
     private static String codigo(ModalFormulario m) {
         return "MOD-" + m.getId();
     }
 
     private static String detalle(ModalFormulario m) {
-        return String.format("{\"titulo\":\"%s\",\"formulario\":\"%s\",\"ancho\":\"%d%%\",\"activo\":%s,\"archivo\":\"%s\",\"tamanoKB\":%d}",
-                json(m.getTitulo()), m.getFormulario(), m.getAnchoPorcentaje(), m.getActivo(),
+        return String.format("{\"titulo\":\"%s\",\"formulario\":\"%s\",\"sede\":\"%s\",\"ancho\":\"%d%%\",\"activo\":%s,\"archivo\":\"%s\",\"tamanoKB\":%d}",
+                json(m.getTitulo()), m.getFormulario(), json(nombreSede(m.getSede())), m.getAnchoPorcentaje(), m.getActivo(),
                 json(m.getNombreArchivo()), m.getTamanoBytes() == null ? 0 : m.getTamanoBytes() / 1024);
     }
 

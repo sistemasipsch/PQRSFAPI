@@ -17,7 +17,15 @@ public interface ModalFormularioRepository extends JpaRepository<ModalFormulario
 
     List<ModalFormulario> findByFormularioAndActivoTrue(String formulario);
 
-    Optional<ModalFormulario> findFirstByFormularioAndActivoTrueOrderByFechaActualizacionDesc(String formulario);
+    Optional<ModalFormulario> findFirstByFormularioAndSedeIsNullAndActivoTrueOrderByFechaActualizacionDesc(String formulario);
+
+    Optional<ModalFormulario> findFirstByFormularioAndSedeIgnoreCaseAndActivoTrueOrderByFechaActualizacionDesc(String formulario, String sede);
+
+    long countBySedeIgnoreCase(String sede);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ModalFormulario m set m.sede = :nueva where lower(m.sede) = lower(:anterior)")
+    int renombrarSede(@Param("anterior") String anterior, @Param("nueva") String nueva);
 
     /** Borrado físico con SQL: la base elimina la imagen en cascada (ON DELETE CASCADE). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

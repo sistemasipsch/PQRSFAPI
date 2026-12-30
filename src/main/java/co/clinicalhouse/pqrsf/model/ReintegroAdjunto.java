@@ -17,7 +17,10 @@ public class ReintegroAdjunto {
     @JoinColumn(name = "reintegro_id", nullable = false)
     private Reintegro reintegro;
 
-    /** CEDULA | RUT | SOPORTE_PAGO | PODER | CERTIFICACION_BANCARIA */
+    /** Archivo que envió un funcionario al solucionar (los demás los aportó el solicitante). */
+    public static final String RESPUESTA = "RESPUESTA";
+
+    /** CEDULA | RUT | SOPORTE_PAGO | PODER | CERTIFICACION_BANCARIA | RESPUESTA */
     @Column(name = "tipo_documento", nullable = false, length = 40)
     private String tipoDocumento;
 

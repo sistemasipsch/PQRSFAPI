@@ -6,7 +6,6 @@ import co.clinicalhouse.pqrsf.security.AccesoUsuariosException.Motivo;
 import org.springframework.stereotype.Service;
 
 import java.util.Collection;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -15,10 +14,10 @@ import java.util.stream.Collectors;
  * Acceso al módulo de Usuarios (se mira en la base, no solo en el token):
  * <ul>
  *   <li><b>Super Administrador</b> activo: todos los usuarios, todas las acciones.</li>
- *   <li><b>Coordinador de sede</b> (cargo con {@link Permiso#GESTIONAR_USUARIOS_SEDE} y al menos una sede):
- *       solo los usuarios cuyas sedes son todas suyas. Puede crearlos, editarlos, activarlos/desactivarlos y
- *       cambiarles la contraseña, pero no eliminarlos, no crear Super Administradores y no otorgar
- *       más permisos de los que él mismo tiene (el rol que asigna debe tener un subconjunto de los suyos).</li>
+ *   <li><b>Coordinador de sede</b> (rol con permisos del grupo Usuarios): solo los usuarios cuyas sedes son todas suyas
+ *       (o los de cualquier sede, si el permiso es en todas), y solo las acciones que tenga permitidas (ver, crear, editar, activar, contraseña, eliminar).
+ *       No crea Super Administradores ni otorga más permisos de los que él mismo tiene (el rol que asigna debe
+ *       tener un subconjunto de los suyos).</li>
  * </ul>
  */
 @Service
@@ -37,25 +36,26 @@ public class AccesoUsuariosService {
         private final Usuario gestor;
         private final boolean superAdmin;
         private final Set<String> sedes; // en minúsculas
-        private final Set<Permiso> permisosGestor;
+        private final Set<String> permisosGestor; // con su alcance: VER_MODALES y VER_MODALES:TODAS
+        private final boolean todasLasSedes;
 
-        private Alcance(Usuario gestor) {
+        private Alcance(Usuario gestor, Permiso accion) {
+            this.todasLasSedes = permisos.enTodasLasSedes(gestor.getRol(), accion);
             this.gestor = gestor;
             this.superAdmin = PermisoService.SUPER_ADMIN.equalsIgnoreCase(gestor.getRol());
             this.sedes = gestor.getSedes().stream().map(AccesoUsuariosService::clave).collect(Collectors.toUnmodifiableSet());
-            this.permisosGestor = permisos.permisosDe(gestor);
+            this.permisosGestor = Set.copyOf(permisos.codigosDe(gestor));
         }
 
         public boolean esSuperAdmin() { return superAdmin; }
         public String correo() { return gestor.getCorreo(); }
-        public List<String> sedesGestor() { return List.copyOf(gestor.getSedes()); }
 
         /** ¿Puede ver y administrar a este usuario? */
         public boolean gestiona(Usuario u) {
             if (superAdmin) return true;
             if (u == null || u.getCorreo().equalsIgnoreCase(gestor.getCorreo())) return false; // su cuenta: en Mi perfil
             if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(u.getRol())) return false;
-            return dentroDeSusSedes(u.getSedes()) && permisosGestor.containsAll(permisos.permisosDe(u));
+            return dentroDeSusSedes(u.getSedes()) && permisosGestor.containsAll(permisos.codigosDe(u));
         }
 
         /** Lanza 403 si el usuario no es de sus sedes. */
@@ -75,14 +75,14 @@ public class AccesoUsuariosService {
             if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(rol)) {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE, "Solo un Super Administrador puede asignar ese rol.");
             }
-            if (sedesUsuario == null || sedesUsuario.isEmpty()) {
+            if (!todasLasSedes && (sedesUsuario == null || sedesUsuario.isEmpty())) {
                 throw new IllegalArgumentException("Asigne al usuario al menos una de sus sedes.");
             }
             if (!dentroDeSusSedes(sedesUsuario)) {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE,
                         "Solo puede asignar sus sedes: " + String.join(", ", gestor.getSedes()) + ".");
             }
-            if (!permisosGestor.containsAll(permisos.permisosDe(rol))) {
+            if (!permisosGestor.containsAll(permisos.codigosDeRol(rol))) {
                 throw new AccesoUsuariosException(Motivo.FUERA_DE_ALCANCE,
                         "El rol «" + permisos.nombreDeRol(rol)
                                 + "» tiene permisos que usted no tiene. Elija otro rol o pídaselo a un Super Administrador.");
@@ -90,38 +90,26 @@ public class AccesoUsuariosService {
         }
 
         private boolean dentroDeSusSedes(Collection<String> sedesUsuario) {
-            return sedesUsuario != null && !sedesUsuario.isEmpty()
-                    && sedesUsuario.stream().allMatch(s -> sedes.contains(clave(s)));
+            return todasLasSedes || (sedesUsuario != null && !sedesUsuario.isEmpty()
+                    && sedesUsuario.stream().allMatch(s -> sedes.contains(clave(s))));
         }
     }
 
     /**
      * Alcance de la sesión en el módulo de Usuarios: Super Administrador activo, o coordinador de sede activo
-     * con el permiso {@link Permiso#GESTIONAR_USUARIOS_SEDE} y al menos una sede asignada.
+     * con el permiso de esa acción en sus sedes (al menos una) o en todas.
      */
-    public Alcance alcance(String sesionCorreo) {
+    public Alcance alcance(String sesionCorreo, Permiso accion) {
         Usuario u = activo(sesionCorreo);
         if (u != null) {
-            if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(u.getRol())) return new Alcance(u);
-            if (!u.getSedes().isEmpty() && permisos.permisosDe(u).contains(Permiso.GESTIONAR_USUARIOS_SEDE)) {
-                return new Alcance(u);
+            if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(u.getRol())) return new Alcance(u, accion);
+            if (permisos.permisosDe(u).contains(accion)
+                    && (!u.getSedes().isEmpty() || permisos.enTodasLasSedes(u.getRol(), accion))) {
+                return new Alcance(u, accion);
             }
         }
         throw new AccesoUsuariosException(Motivo.NO_SUPER_ADMIN,
-                "Solo los Super Administradores y los coordinadores de sede tienen acceso a Usuarios.");
-    }
-
-    /**
-     * Verifica que la sesión sea de un Super Administrador activo (acciones exclusivas, p. ej. eliminar).
-     * @return correo del Super Administrador (el de la sesión).
-     */
-    public String verificar(String sesionCorreo) {
-        Usuario u = activo(sesionCorreo);
-        if (u == null || !PermisoService.SUPER_ADMIN.equalsIgnoreCase(u.getRol())) {
-            throw new AccesoUsuariosException(Motivo.NO_SUPER_ADMIN,
-                    "Solo los Super Administradores pueden realizar esta acción.");
-        }
-        return u.getCorreo();
+                "Su rol no tiene permiso para esta acción de Usuarios.");
     }
 
     private Usuario activo(String correo) {

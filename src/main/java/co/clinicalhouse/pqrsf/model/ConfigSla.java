@@ -5,7 +5,9 @@ import java.time.LocalDateTime;
 
 /**
  * Tiempo de respuesta por nivel de riesgo, editable desde el panel.
- * Una fila por nivel (SIMPLE, PRIORIZADO, VITAL) + una fila "UMBRAL" cuyo valor es el % de alerta.
+ * Una fila por nivel (SIMPLE, PRIORIZADO, VITAL) + una fila "UMBRAL" cuyo valor es el % de alerta,
+ * "<NIVEL>_LABORAL" (1 = horas laborales) y el horario laboral: "JORNADA_DIAS" (12345 = lunes a viernes),
+ * "JORNADA_INICIO" y "JORNADA_FIN" (mañana), "JORNADA_INICIO_2" y "JORNADA_FIN_2" (tarde), en minutos desde las 00:00.
  */
 @Entity
 @Table(name = "config_sla")

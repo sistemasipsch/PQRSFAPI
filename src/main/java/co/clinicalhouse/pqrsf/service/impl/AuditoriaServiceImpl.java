@@ -8,7 +8,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -25,11 +24,12 @@ public class AuditoriaServiceImpl implements AuditoriaService {
     }
 
     /**
-     * Se guarda en una transacción propia (REQUIRES_NEW) para que el evento quede registrado
-     * aunque la operación que lo origina falle y haga rollback (p. ej. LOGIN_FALLIDO).
+     * Se guarda en la misma transacción de la operación: quedan las dos o ninguna. Con una transacción aparte, cada
+     * radicación ocuparía dos conexiones a la vez y unas diez simultáneas dejarían el sistema bloqueado.
+     * Lo que se registra justo antes de un error (LOGIN_FALLIDO) se conserva con noRollbackFor en quien llama.
      */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public AuditoriaPqrsf registrar(String entidad, String entidadId, String accion,
                                      String usuario, String ipOrigen, String navegadorAgente, String detalles) {
         AuditoriaPqrsf audit = new AuditoriaPqrsf(
@@ -37,11 +37,16 @@ public class AuditoriaServiceImpl implements AuditoriaService {
                 entidadId,
                 accion,
                 usuario != null ? usuario : "ANONIMO",
-                ipOrigen,
-                navegadorAgente,
+                recortar(ipOrigen, 45),
+                recortar(navegadorAgente, 255),
                 detalles
         );
         return auditoriaRepository.save(audit);
+    }
+
+    /** El navegador y la IP los envía el cliente: no pueden impedir que se guarde la operación. */
+    private static String recortar(String texto, int maximo) {
+        return texto == null || texto.length() <= maximo ? texto : texto.substring(0, maximo);
     }
 
     @Override

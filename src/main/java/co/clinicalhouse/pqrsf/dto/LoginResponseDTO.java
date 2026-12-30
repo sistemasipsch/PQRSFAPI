@@ -10,7 +10,7 @@ public class LoginResponseDTO {
     private String cargo;
     private String area;
     private java.util.List<String> permisos = new java.util.ArrayList<>();
-    /** Sedes asignadas al usuario (si su cargo tiene VER_TODAS_SEDES, ve además todas las demás). */
+    /** Sedes asignadas al usuario (los permisos con «:TODAS» valen además en todas las demás). */
     private java.util.List<String> sedes = new java.util.ArrayList<>();
     /** Firma de correo tal como la configuró el usuario ("" = predeterminado). */
     private java.util.Map<String, String> firma = new java.util.LinkedHashMap<>();

@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 /** Encuesta de satisfacción tal como la ve el panel SIAU. */
 public record EncuestaResponseDTO(
         Long id,
+        String consecutivo,
         LocalDateTime fechaRegistro,
         String pacientePrimerApellido,
         String pacienteSegundoApellido,
@@ -27,17 +28,28 @@ public record EncuestaResponseDTO(
         String experienciaGlobal,
         String recomendaria,
         String servicioMejorar,
-        String expectativas
+        String expectativas,
+        String origen,              // WEB | MANUAL
+        String radicadoPorNombre    // funcionario que la registró (solo MANUAL)
 ) {
+    /** Para la lista de quien no puede abrir las encuestas: sin teléfono ni comentarios del paciente. */
+    public EncuestaResponseDTO sinDetalle() {
+        return new EncuestaResponseDTO(id, consecutivo, fechaRegistro, pacientePrimerApellido, pacienteSegundoApellido, pacientePrimerNombre,
+                pacienteSegundoNombre, pacienteNombre, tipoDocumento, documento, null, entidad,
+                sede, servicio, profesional, atencionAsistencial, atencionAsistencial2, canales,
+                experienciaGlobal, recomendaria, null, null, origen, radicadoPorNombre);
+    }
+
     public static EncuestaResponseDTO de(EncuestaSatisfaccion e) {
         NombrePersona p = e.getPaciente();
         return new EncuestaResponseDTO(
-                e.getId(), e.getFechaRegistro(),
+                e.getId(), e.getConsecutivo(), e.getFechaRegistro(),
                 p == null ? null : p.getPrimerApellido(), p == null ? null : p.getSegundoApellido(),
                 p == null ? null : p.getPrimerNombre(), p == null ? null : p.getSegundoNombre(),
                 e.getPacienteNombre(), e.getTipoDocumento(), e.getDocumento(), e.getTelefono(),
                 e.getEntidad(), e.getSede(), e.getServicio(), e.getProfesional(),
                 e.getAtencionAsistencial(), e.getAtencionAsistencial2(), e.getCanales(),
-                e.getExperienciaGlobal(), e.getRecomendaria(), e.getServicioMejorar(), e.getExpectativas());
+                e.getExperienciaGlobal(), e.getRecomendaria(), e.getServicioMejorar(), e.getExpectativas(),
+                e.getOrigen(), e.getRadicadoPorNombre());
     }
 }

@@ -3,6 +3,7 @@ package co.clinicalhouse.pqrsf.model;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 
+import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -69,7 +70,18 @@ public class NombrePersona {
         if (!VALIDO.matcher(v).matches()) {
             throw new IllegalArgumentException("Revise " + campo + ": solo se permiten letras (máximo 45).");
         }
-        return v;
+        return capitalizar(v);
+    }
+
+    /** Primera letra de cada palabra. */
+    private static final Pattern INICIAL = Pattern.compile("(?<![\\p{L}\\p{M}])\\p{L}");
+
+    /** «ASHLY nicole» → «Ashly Nicole», sin espacios sobrantes (null se conserva). Igual que en el formulario. */
+    public static String capitalizar(String nombre) {
+        if (nombre == null) return null;
+        if (nombre.trim().equalsIgnoreCase(Pqrsf.NO_INFORMADO)) return Pqrsf.NO_INFORMADO; // no es un nombre
+        String minusculas = nombre.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        return INICIAL.matcher(minusculas).replaceAll(m -> m.group().toUpperCase(Locale.ROOT));
     }
 
     /** "Primer Segundo nombre Primer Segundo apellido". */

@@ -47,4 +47,15 @@ class ConsecutivoAnualTest {
         radicarA("PQRSF-CH", "2027-03-01T10:00:00");
         assertEquals("CH-REI-2027-00001", radicarA("CH-REI", "2027-03-01T10:00:00"));
     }
+
+    @Test
+    void conElAnioAlFinal() {
+        List<String> salieron = new ArrayList<>(List.of("TUT-CH-00004-26", "TUT-CH-00009-25"));
+        java.util.function.IntFunction<String> siguiente = anio -> ConsecutivoAnual.siguiente("TUT-CH", anio, 1, 5, true,
+                patron -> salieron.stream().filter(c -> c.matches(patron.replace("%", "\\d+"))).max(String::compareTo), salieron::contains);
+        assertEquals("TUT-CH-00005-26", siguiente.apply(2026));
+        assertEquals("TUT-CH-00001-27", siguiente.apply(2027));
+        assertEquals(5, ConsecutivoAnual.numeroDe("TUT-CH-00005-26", true));
+        assertEquals(5, ConsecutivoAnual.numeroDe("CH-REI-2027-00005", false));
+    }
 }

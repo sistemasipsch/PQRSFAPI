@@ -18,6 +18,13 @@ public interface ReintegroRepository extends JpaRepository<Reintegro, Long>, Jpa
             "ORDER BY LENGTH(consecutivo) DESC, consecutivo DESC LIMIT 1", nativeQuery = true)
     Optional<String> findMayorConsecutivo(@org.springframework.data.repository.query.Param("prefijo") String prefijo);
 
+    /** Radicados desde la fecha, del más reciente al más antiguo (campanilla). */
+    java.util.List<Reintegro> findByFechaRadicacionGreaterThanEqualOrderByFechaRadicacionDesc(java.time.LocalDateTime desde);
+
+    /** [fechaRadicacion, sede, estado] de los reintegros sin solucionar (color de los indicadores). */
+    @Query("SELECT r.fechaRadicacion, r.sede, r.estado FROM Reintegro r WHERE LOWER(r.estado) <> 'solucionado'")
+    java.util.List<Object[]> findAbiertos();
+
     long countByEstadoIgnoreCase(String estado);
 
     /** Solicitudes de una sede (para no eliminar una sede en uso). */

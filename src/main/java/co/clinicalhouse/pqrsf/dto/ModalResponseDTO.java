@@ -9,6 +9,7 @@ public record ModalResponseDTO(
         Long id,
         String titulo,
         String formulario,
+        String sede,
         Integer anchoPorcentaje,
         Boolean activo,
         String nombreArchivo,
@@ -20,7 +21,7 @@ public record ModalResponseDTO(
         LocalDateTime fechaActualizacion
 ) {
     public static ModalResponseDTO de(ModalFormulario m) {
-        return new ModalResponseDTO(m.getId(), m.getTitulo(), m.getFormulario(), m.getAnchoPorcentaje(), m.getActivo(),
+        return new ModalResponseDTO(m.getId(), m.getTitulo(), m.getFormulario(), m.getSede(), m.getAnchoPorcentaje(), m.getActivo(),
                 m.getNombreArchivo(), m.getTipoMime(), m.getTamanoBytes(), m.getCreadoPor(), m.getFechaCreacion(),
                 m.getActualizadoPor(), m.getFechaActualizacion());
     }

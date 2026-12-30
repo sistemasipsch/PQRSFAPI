@@ -4,6 +4,7 @@ import co.clinicalhouse.pqrsf.dto.EncuestaRequestDTO;
 import co.clinicalhouse.pqrsf.dto.EncuestaResponseDTO;
 import co.clinicalhouse.pqrsf.model.EncuestaSatisfaccion;
 import co.clinicalhouse.pqrsf.model.NombrePersona;
+import co.clinicalhouse.pqrsf.model.Pqrsf;
 import co.clinicalhouse.pqrsf.repository.EncuestaSatisfaccionRepository;
 import co.clinicalhouse.pqrsf.repository.UsuarioRepository;
 import co.clinicalhouse.pqrsf.security.AlcanceSedes;
@@ -44,10 +45,12 @@ public class EncuestaService {
     private final EmailService emailService;
     private final UsuarioRepository usuarioRepository;
     private final ConfiguracionService configuracionService;
+    private final ConsecutivoService consecutivos;
 
     public EncuestaService(EncuestaSatisfaccionRepository repository, AuditoriaService auditoriaService,
                            EmailService emailService, UsuarioRepository usuarioRepository,
-                           ConfiguracionService configuracionService) {
+                           ConfiguracionService configuracionService, ConsecutivoService consecutivos) {
+        this.consecutivos = consecutivos;
         this.configuracionService = configuracionService;
         this.repository = repository;
         this.auditoriaService = auditoriaService;
@@ -56,12 +59,24 @@ public class EncuestaService {
     }
 
     // =====================================================================
-    // REGISTRO (FORMULARIO PÚBLICO)
+    // REGISTRO (FORMULARIO PÚBLICO Y RADICACIÓN MANUAL)
     // =====================================================================
 
     @Transactional
     public EncuestaResponseDTO registrar(EncuestaRequestDTO dto, String ipOrigen, String userAgent) {
-        if (!Boolean.TRUE.equals(dto.getNoSoyRobot())) {
+        return guardar(dto, null, ipOrigen, userAgent);
+    }
+
+    /** Registro manual: un funcionario pasa al sistema la encuesta que respondió el paciente. */
+    @Transactional
+    public EncuestaResponseDTO registrarManual(EncuestaRequestDTO dto, String radicador, String ipOrigen, String userAgent) {
+        return guardar(dto, radicador, ipOrigen, userAgent);
+    }
+
+    /** Registro común. {@code radicador}: correo del funcionario en el registro manual, o null si llega del formulario web. */
+    private EncuestaResponseDTO guardar(EncuestaRequestDTO dto, String radicador, String ipOrigen, String userAgent) {
+        boolean manual = radicador != null;
+        if (!manual && !Boolean.TRUE.equals(dto.getNoSoyRobot())) {
             throw new IllegalArgumentException("Marque la casilla «No soy un robot» para enviar la encuesta.");
         }
         if (!Boolean.TRUE.equals(dto.getAceptaTratamientoDatos())) {
@@ -94,12 +109,36 @@ public class EncuestaService {
         e.setExpectativas(opcional(dto.getExpectativas()));
         e.setAceptaTratamientoDatos(true);
         e.setIpOrigen(ipOrigen);
+        e.setOrigen(manual ? Pqrsf.ORIGEN_MANUAL : Pqrsf.ORIGEN_WEB);
+        if (manual) {
+            e.setRadicadoPor(radicador);
+            e.setRadicadoPorNombre(nombreDe(radicador));
+        }
+        e.setConsecutivo(consecutivos.siguienteCon(manual ? dto.getSerie() : null, ConsecutivoService.SATISFACCION, repository::findMayorConsecutivo, repository::existsByConsecutivo));
         e = repository.save(e);
 
-        auditoriaService.registrar("ENCUESTA", "ENC-" + e.getId(), "REGISTRO", "PORTAL_WEB_PUBLICO", ipOrigen, userAgent,
+        auditoriaService.registrar("ENCUESTA", e.getConsecutivo(), manual ? "REGISTRO_MANUAL" : "REGISTRO",
+                manual ? radicador : "PORTAL_WEB_PUBLICO", ipOrigen, userAgent,
                 String.format("{\"sede\":\"%s\",\"servicio\":\"%s\"}", json(e.getSede()), json(e.getServicio())));
-        emailService.enviarNotificacionEncuestaJefeSiau(e);
+        EncuestaSatisfaccion guardada = e;
+        co.clinicalhouse.pqrsf.util.AlGuardar.ejecutar(() -> emailService.enviarNotificacionEncuestaJefeSiau(guardada));
         return EncuestaResponseDTO.de(e);
+    }
+
+    /** Al arrancar: numera las encuestas anteriores a los consecutivos, cada una en su año y en el orden en que llegaron. */
+    @Transactional
+    public void numerarAnteriores() {
+        for (EncuestaSatisfaccion e : repository.findByConsecutivoIsNullOrderByFechaRegistroAscIdAsc()) {
+            e.setConsecutivo(consecutivos.siguiente(ConsecutivoService.SATISFACCION, e.getFechaRegistro().getYear(),
+                    repository::findMayorConsecutivo, repository::existsByConsecutivo));
+            repository.saveAndFlush(e);
+        }
+    }
+
+    /** Nombre del funcionario (o su correo si la cuenta no tiene nombre). */
+    private String nombreDe(String correo) {
+        return usuarioRepository.findByCorreo(correo).map(u -> u.getNombre())
+                .filter(StringUtils::hasText).orElse(correo);
     }
 
     /** Valida que la respuesta sea una de las opciones del formato y la devuelve normalizada. */
@@ -165,6 +204,7 @@ public class EncuestaService {
             if (StringUtils.hasText(termino)) {
                 String like = "%" + termino.trim().toLowerCase(Locale.ROOT) + "%";
                 ps.add(cb.or(
+                        cb.like(cb.lower(root.get("consecutivo")), like),
                         cb.like(cb.lower(root.get("pacienteNombre")), like),
                         cb.like(cb.lower(root.get("documento")), like),
                         cb.like(cb.lower(root.get("profesional")), like),

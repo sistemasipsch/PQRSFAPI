@@ -1,0 +1,325 @@
+c dia 100.9 171.1 116.7 178.7
+c mes 139.8 170.7 157.8 178.3
+c anio 190.6 172.2 221.2 180.5
+c famPrimerApellido 33.5 213.6 179.7 223.0
+c famSegundoApellido 211.8 214.0 337.9 223.3
+c famPrimerNombre 345.4 214.0 475.5 223.0
+c famSegundoNombre 489.2 213.6 595.8 223.0
+c famT:Cedula 215.0 232.3 225.1 238.5
+c famT:Tarjeta 318.1 232.3 328.9 238.5
+c famT:Registro 391.6 232.3 402.0 238.5
+c famT:Extranjeria 489.5 232.3 499.6 238.5
+c famT:Pasaporte 557.2 232.3 567.7 238.1
+c famT:Unico 108.8 241.7 119.6 247.8
+c famT:Adulto 229.5 241.7 239.5 247.8
+c famT:Menor 351.9 241.3 362.4 247.5
+c famT:Diplomatico 457.1 241.7 467.2 247.8
+c famT:Nacido 564.1 241.0 574.2 247.1
+c famT:Salvoconducto 92.6 251.1 103.0 257.2
+c famT:Permanencia 224.8 250.3 235.2 256.8
+c famT:Proteccion 373.2 251.8 382.2 257.9
+c famNumeroDocumento 451.3 251.4 560.8 261.5
+c famDireccion 114.5 265.8 418.9 275.6
+c famTelefono 465.4 266.9 542.8 274.8
+c pacPrimerApellido 37.8 301.1 183.7 311.6
+c pacSegundoApellido 211.8 301.5 337.9 312.3
+c pacPrimerNombre 346.9 301.5 476.2 312.3
+c pacSegundoNombre 490.2 302.6 596.9 313.4
+c pacT:Cedula 233.8 323.5 244.6 329.2
+c pacT:Tarjeta 320.6 323.5 331.4 329.2
+c pacT:Registro 393.0 323.5 403.4 329.2
+c pacT:Extranjeria 492.8 323.8 503.6 329.6
+c pacT:Pasaporte 564.1 323.1 574.5 328.9
+c pacT:Unico 109.1 332.8 119.6 339.0
+c pacT:Adulto 234.1 333.2 244.6 339.0
+c pacT:Menor 351.9 332.5 362.4 338.6
+c pacT:Diplomatico 457.1 333.2 467.6 339.0
+c pacT:Nacido 564.1 332.1 574.5 338.2
+c pacT:Salvoconducto 92.6 342.2 103.4 348.3
+c pacT:Permanencia 234.1 341.8 244.6 348.0
+c pacT:Proteccion 373.5 342.9 382.5 349.0
+c pacNumeroDocumento 450.3 342.6 560.1 352.6
+c pacDireccion 116.3 358.8 417.1 367.1
+c pacTelefono 464.0 359.1 536.7 367.1
+c pacEmail 333.2 370.7 513.7 380.4
+c pob:AdultoMayor 214.3 410.6 230.5 419.3
+c pob:Desmovilizado 322.7 410.6 334.6 417.8
+c pob:LGBTIQ 397.7 410.6 409.2 418.2
+c pob:Debilidad 556.2 410.3 573.1 418.6
+c pob:Afro 117.4 424.0 138.3 431.9
+c pob:Indigenas 215.0 423.2 230.9 431.9
+c pob:Gestante 323.1 423.2 334.6 430.5
+c pob:Ninos 397.7 423.2 409.2 430.5
+c pob:Veterano 539.2 423.2 556.9 431.2
+c pob:Movilidad 117.8 437.7 138.3 445.6
+c pob:Lactantes 215.0 437.7 230.9 446.3
+c pob:Desplazados 323.1 437.3 334.6 444.5
+c pob:Adolescentes 397.7 437.7 409.2 444.9
+c pob:Victimas 463.6 438.0 476.9 446.7
+c pob:Etnia 518.3 437.7 534.2 446.3
+c pob:Ninguno 575.6 438.0 591.1 446.7
+c tipo:P 196.3 460.4 215.8 469.4
+c tipo:Q 264.4 459.3 283.1 468.6
+c tipo:R 357.0 460.7 375.7 469.4
+c tipo:S 452.1 459.6 470.8 468.6
+c tipo:F 545.0 459.6 563.4 468.6
+c medio:A 99.4 607.3 114.5 613.4
+c respDireccion 257.6 607.0 420.4 613.8
+c respBarrio 506.5 607.3 599.4 614.5
+c respMunicipio 261.9 616.3 420.4 625.0
+c medio:B 113.5 627.5 127.5 634.3
+c respTelefono 260.4 627.8 337.2 636.9
+c respCelular 471.9 626.4 571.3 636.5
+c medio:C 126.4 640.8 142.3 648.7
+c respCorreo 289.3 640.5 513.3 648.0
+c pacRegimen 154.5 388.4 204.5 400.4
+c pacEntidad 246.0 388.4 596.0 400.4
+c descripcionPeticion 30.0 493.0 596.0 594.0
+c observaciones 86.0 652.3 596.0 673.3
+c firmaDocumento 85.0 696.5 298.0 704.5
+p apreciado 52.2 116.7
+p usuario 94.9 116.0
+p para 127.9 116.3
+p ips 147.3 117.4
+p clinical 170.4 116.3
+p house 199.4 116.3
+p muy 234.0 118.1
+p importante 265.7 117.4
+p opinion 316.1 117.2
+p acerca 346.3 117.4
+p nuestros 391.0 116.7
+p servicios 429.2 116.7
+p tienes 50.1 127.2
+p una 71.5 127.9
+p peticion 98.9 128.1
+p queja 144.3 128.1
+p reclamo 189.1 127.2
+p sugerencia 244.4 128.1
+p felicitacion 310.5 127.3
+p invitamos 378.4 127.3
+p diligenciar 427.6 128.4
+p siguiente 476.9 128.2
+p informacion 521.9 127.7
+p que 556.5 128.8
+p ermitira 46.3 137.2
+p mejora 88.1 138.1
+p continua 121.4 137.6
+p los 159.0 137.6
+p procesos 185.3 139.2
+p prestacion 242.2 138.3
+p los 283.1 138.0
+p servicios 309.2 137.6
+p con 337.0 138.5
+p alta 353.9 138.0
+p calidad 378.4 137.8
+p dara 37.6 147.7
+p hacer 59.4 147.7
+p seguimiento 96.9 148.6
+p mensaje 159.0 148.8
+p responderlo 208.2 148.8
+p oportunamente 264.8 148.9
+p solicitamos 330.3 148.2
+p llenar 366.7 148.0
+p todos 391.0 148.2
+p los 410.3 148.0
+p campos 433.9 149.5
+p del 457.8 148.0
+p formato 480.9 148.0
+p con 505.9 148.8
+p mayor 537.4 149.5
+p claridad 568.1 148.0
+p fecha 156.9 164.8
+p recepcion 201.2 165.5
+p datos 299.7 188.0
+p basicos 334.8 188.0
+p datos 42.9 198.5
+p personales 86.6 198.5
+p del 125.9 198.5
+p familiar 156.7 199.4
+p cuidador 201.4 198.8
+p yio 232.0 198.7
+p acompanante 274.3 198.5
+p primer 99.1 207.7
+p apeiiido 130.4 208.7
+p segundo 525.4 208.7
+p nombng 562.7 208.2
+p ripo 36.9 236.1
+p documento 77.6 235.6
+p unico 44.7 245.3
+p personal 89.9 246.2
+p cedula 157.2 235.2
+p ciudadania 190.6 235.6
+p 12j 225.7 235.6
+p adulto 156.2 245.5
+p sin 174.0 245.3
+p identificacion 202.8 245.5
+p merque 269.8 228.6
+p conuna 296.8 228.9
+p una 323.5 228.4
+p unica 339.5 227.8
+p opcion 361.3 228.7
+p tarjeta 267.1 236.3
+p identidad 296.6 235.8
+p reetro 355.2 237.2
+p civil 378.8 235.8
+p cedula 434.6 235.8
+p extranjeria 466.7 236.3
+p pasaporte 533.1 235.9
+p menor 266.6 245.5
+p sin 283.8 245.5
+p identificacion 313.2 245.5
+p carnet 399.7 245.5
+p certificado 500.7 245.5
+p nacido 532.6 245.5
+p vivo 552.6 245.3
+p permiso 269.4 254.5
+p por 291.4 255.9
+p proteccion 316.3 255.0
+p personal 350.7 255.2
+p salvoconducto 54.0 254.1
+p per 124.6 254.3
+p especial 146.4 255.0
+p permanencia 195.1 255.0
+p direccion 46.1 270.9
+p domicilio 81.8 270.9
+p datos 43.0 284.7
+p del 67.0 284.6
+p paciente 99.4 284.7
+p primer 99.2 293.9
+p apellffo 130.4 294.8
+p segundo 254.8 294.8
+p apaiidd 290.9 294.8
+p telefono 438.7 271.1
+p segundo 525.4 294.8
+p nombre 560.7 293.8
+p nonibre 424.7 294.1
+p ripo 37.1 327.8
+p documento 77.6 327.1
+p unico 44.8 336.6
+p personal 90.1 337.5
+p cedula 157.6 326.9
+p ciudadania 190.6 327.1
+p adulto 156.3 336.6
+p sin 174.0 336.8
+p identificacion 202.8 337.0
+p marque 270.2 319.1
+p con 290.3 318.8
+p una 303.5 319.0
+p una 323.7 318.8
+p unica 339.7 318.2
+p opcion 361.5 319.1
+p tarjeta 267.3 327.8
+p identidad 296.8 327.3
+p istro 362.4 327.1
+p civil 378.9 327.3
+p cedula 434.8 327.1
+p extranjeria 467.0 327.8
+p pasaporte 533.3 327.6
+p carnet 399.8 337.0
+p diplomatico 433.0 337.5
+p certificado 500.9 336.6
+p nacido 532.6 336.6
+p vivo 552.6 336.6
+p menor 266.6 336.8
+p sin 283.8 337.0
+p identificacion 313.2 337.0
+p salvoconducto 54.2 345.4
+p per 124.8 345.6
+p especial 146.6 346.3
+p permanencia 195.2 346.3
+p direccion 46.1 363.8
+p domicilio 81.6 363.8
+p marque 42.1 382.7
+p con 61.1 382.2
+p una 74.4 382.2
+p una 94.7 382.4
+p unica 110.8 381.6
+p opcion 132.9 382.5
+p regimen 46.6 395.2
+p afiliacion 95.3 394.1
+p sgsss 139.2 394.4
+p marque 42.3 405.8
+p con 61.2 405.4
+p una 74.7 405.2
+p una 94.7 405.4
+p unica 110.9 404.9
+p opcion 132.9 406.0
+p ripo 37.8 415.5
+p poblacion 80.7 415.5
+p frodecendientes 61.2 427.8
+p vlovilidad 46.5 442.5
+p reducida 83.0 442.3
+p adulto 157.4 415.0
+p mayor 182.8 415.7
+p indigenas 163.7 428.5
+p lactantes 163.7 442.7
+p entidad 225.7 393.2
+p qqueja 235.0 465.2
+p permiso 269.6 345.8
+p por 291.2 347.1
+p proteccion 316.4 346.5
+p personal 350.8 346.5
+p email 315.4 372.8
+p desmovilizado 282.6 415.0
+p lgbtiq 358.8 415.0
+p mujer 266.2 428.7
+p gestante 295.4 427.9
+p ninosas 359.1 428.5
+p desplazados 279.7 443.2
+p adolecentes 363.8 442.5
+p rreclamo 326.7 466.1
+p telefono 438.7 363.8
+p usuario 437.1 414.8
+p con 460.0 415.7
+p debilidad 486.1 414.8
+p manifiesta 524.1 414.8
+p veterano 439.5 427.8
+p fuerza 489.7 427.8
+p publica 516.9 428.3
+p victimas 438.4 442.3
+p etnia 492.4 442.5
+p ninguno 557.8 442.7
+p marque 42.1 454.8
+p con 61.2 454.8
+p una 74.6 454.8
+p una 94.7 454.8
+p unica 110.9 454.2
+p opcion 132.7 454.8
+p seleccione 51.9 465.0
+p peticion 175.1 465.2
+p ssugerencia 416.0 465.9
+p ffelicitacion 511.0 465.9
+p descripcion 183.9 485.0
+p peticion 261.0 485.6
+p queja 298.8 485.6
+p reclamo 338.2 485.6
+p sugerenciao 393.7 483.8
+p felicitacion 455.7 483.9
+p orma 41.6 601.7
+p que 81.9 603.4
+p desea 102.5 601.9
+p recibir 127.9 601.9
+p respuesta 167.9 602.6
+p peticion 220.8 602.3
+p marque 253.8 602.6
+p con 277.7 602.5
+p una 293.6 602.5
+p una 317.3 602.5
+p unica 336.6 601.7
+p opcion 362.2 602.6
+p domicilio 58.2 610.9
+p personalmente 69.7 633.1
+p correo 53.5 645.7
+p electronico 92.2 645.9
+p bservaciones 59.6 658.3
+p zirma 43.2 690.7
+p direccion 165.2 610.9
+p completa 204.4 611.5
+p municipio 165.7 622.1
+p telefono 224.1 633.1
+p direccion 225.9 645.5
+p correo 259.4 646.6
+p barrio 435.7 610.6
+p ylo 455.1 611.3
+p vereda 476.4 610.6
+p celular 448.3 632.7

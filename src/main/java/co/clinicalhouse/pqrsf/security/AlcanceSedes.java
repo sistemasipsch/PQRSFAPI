@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
 /**
  * Qué sedes puede ver cada usuario en las bandejas (PQRSF, reintegros, encuestas), los contadores y los reportes.
  * <ul>
- *   <li>Super Administrador o cargo con {@link Permiso#VER_TODAS_SEDES}: todas ({@code null} = sin restricción).</li>
+ *   <li>Super Administrador, o rol con ese permiso en «todas las sedes»: todas ({@code null} = sin restricción).</li>
  *   <li>Los demás: solo las sedes asignadas a su usuario (una o varias).</li>
  *   <li>Lo que no tiene sede («Sin sede») lo ven todos, para que alguien se lo asigne a una sede.</li>
  * </ul>
@@ -32,13 +32,12 @@ public class AlcanceSedes {
         this.permisos = permisos;
     }
 
-    /** Sedes que ve el usuario de la sesión, en minúsculas; {@code null} si ve todas. */
-    public Set<String> de(Authentication auth) {
+    /** Sedes en las que el usuario de la sesión tiene el permiso (o el más amplio de varios), en minúsculas; {@code null} si en todas. */
+    public Set<String> de(Authentication auth, Permiso... alguno) {
         if (auth == null) return Set.of();
         Usuario u = usuarioRepository.findByCorreo(auth.getName()).orElse(null);
         if (u == null) return Set.of();
-        if (PermisoService.SUPER_ADMIN.equalsIgnoreCase(u.getRol())
-                || permisos.permisosDe(u).contains(Permiso.VER_TODAS_SEDES)) {
+        if (java.util.Arrays.stream(alguno).anyMatch(p -> permisos.enTodasLasSedes(u.getRol(), p))) {
             return null;
         }
         return u.getSedes().stream().map(AlcanceSedes::clave).collect(Collectors.toUnmodifiableSet());
@@ -50,9 +49,27 @@ public class AlcanceSedes {
     }
 
     /** Lanza 403 si el registro es de una sede que el usuario no ve. */
-    public void exigir(Authentication auth, String sede) {
-        if (!visible(de(auth), sede)) {
+    /** ¿Tiene el permiso en esa sede? */
+    public boolean puede(Authentication auth, Permiso permiso, String sede) {
+        return usuarioRepository.findByCorreo(auth.getName()).filter(u -> permisos.permisosDe(u).contains(permiso)).isPresent()
+                && visible(de(auth, permiso), sede);
+    }
+
+    public void exigir(Authentication auth, Permiso permiso, String sede) {
+        if (!visible(de(auth, permiso), sede)) {
             throw new AccessDeniedException("Esta solicitud pertenece a una sede que usted no tiene asignada.");
+        }
+    }
+
+    /**
+     * Para cambiar algo que vale en varias sedes (un área) o en todas (un modal general: lista vacía): el permiso debe alcanzar
+     * a todas ellas, no solo a una.
+     */
+    public void exigirTodas(Authentication auth, Permiso permiso, java.util.Collection<String> afectadas) {
+        Set<String> alcance = de(auth, permiso);
+        if (alcance == null) return;
+        if (afectadas == null || afectadas.isEmpty() || !afectadas.stream().allMatch(s -> s != null && alcance.contains(clave(s)))) {
+            throw new SecurityException("Su permiso es solo para sus sedes y esto aplica también en otras.");
         }
     }
 

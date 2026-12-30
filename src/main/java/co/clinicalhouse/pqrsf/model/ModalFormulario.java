@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  * <ul>
  *   <li>Inhabilitar es el borrado lógico: el modal queda guardado para volver a usarlo.</li>
  *   <li>Eliminar lo borra por completo: la imagen (tabla modal_imagenes) se borra en cascada.</li>
- *   <li>Cada formulario tiene como máximo un modal habilitado a la vez.</li>
+ *   <li>Cada formulario tiene como máximo un modal habilitado general y uno por sede.</li>
  * </ul>
  * La imagen en base64 está en otra tabla para que los listados no la carguen.
  */
@@ -33,6 +33,10 @@ public class ModalFormulario {
     /** PQRSF, REINTEGROS o SATISFACCION. */
     @Column(nullable = false, length = 20)
     private String formulario;
+
+    /** Sede en la que se muestra; null = general, para todas. */
+    @Column(length = 120)
+    private String sede;
 
     /** Ancho del modal en pantalla, en porcentaje del ancho de la ventana (30 a 100). */
     @Column(name = "ancho_porcentaje", nullable = false)
@@ -68,6 +72,8 @@ public class ModalFormulario {
     public void setTitulo(String titulo) { this.titulo = titulo; }
     public String getFormulario() { return formulario; }
     public void setFormulario(String formulario) { this.formulario = formulario; }
+    public String getSede() { return sede; }
+    public void setSede(String sede) { this.sede = sede; }
     public Integer getAnchoPorcentaje() { return anchoPorcentaje; }
     public void setAnchoPorcentaje(Integer anchoPorcentaje) { this.anchoPorcentaje = anchoPorcentaje; }
     public Boolean getActivo() { return activo; }

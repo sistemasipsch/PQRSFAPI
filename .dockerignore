@@ -16,3 +16,6 @@ Dockerfile
 docker-compose*.yml
 Caddyfile
 *.md
+
+# Credencial de Google (solo lectura de la hoja de respuestas)
+credenciales/

@@ -24,6 +24,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -31,8 +32,8 @@ public class EmailServiceImpl implements EmailService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailServiceImpl.class);
     private static final ClassPathResource LOGO = new ClassPathResource("mail/logo-clinical-house.png");
-    /** Gmail/Outlook rechazan mensajes de más de ~25 MB; se deja margen por la codificación base64. */
-    private static final long MAX_ADJUNTOS_BYTES = 10L * 1024 * 1024;
+    /** Gmail/Outlook rechazan mensajes de más de ~25 MB y los archivos crecen un tercio al enviarlos. */
+    static final long MAX_ADJUNTOS_BYTES = 17L * 1024 * 1024;
 
     private final JavaMailSender mailSender;
 
@@ -73,6 +74,17 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     @Async
+    public void responderCorreoRadicado(co.clinicalhouse.pqrsf.dto.PqrsfResponseDTO pqrsf, String destino, String asunto, String mensajeId,
+                                        List<String> faltantes) {
+        String original = asunto.replaceAll("[\\r\\n]", " ").replaceFirst("(?i)^(re\\s*:\\s*)+", "").trim();
+        String nuevo = (original.isEmpty() ? "" : "Re: " + original + " · ") + "Radicado " + pqrsf.getConsecutivo();
+        // Queda en la misma conversación, y las respuestas automáticas del otro lado no le contestan
+        Map<String, String> encabezados = Map.of("In-Reply-To", mensajeId, "References", mensajeId, "Auto-Submitted", "auto-replied");
+        enviarSilencioso(destino, nuevo, EmailTemplates.radicadoPorCorreo(pqrsf, faltantes, urlPublica), List.of(), false, encabezados);
+    }
+
+    @Override
+    @Async
     public void enviarNotificacionTrazaJefeSiau(Pqrsf pqrsf) {
         SlaPolicy.Evaluacion sla = SlaPolicy.evaluar(pqrsf);
         String tipo = pqrsf.getTipoSolicitud() == null ? "PQRSF" : pqrsf.getTipoSolicitud().replaceFirst("^\\([A-Z]\\)\\s*", "");
@@ -81,32 +93,47 @@ public class EmailServiceImpl implements EmailService {
                 + (tipo.toLowerCase().startsWith("reclamo") ? "Nuevo " : "Nueva ") + tipo + " " + pqrsf.getConsecutivo()
                 + " · " + sla.riesgo().getEtiqueta();
 
-        // Adjuntos del ciudadano (solo si en total no superan el límite, para que el servidor no rechace el correo)
-        List<Adjunto> lista = new ArrayList<>();
+        List<PqrsfAdjunto> archivos = pqrsf.getAdjuntos() == null ? List.of() : pqrsf.getAdjuntos();
+        avisarConArchivos(pqrsf.getConsecutivo(), asunto, EmailTemplates.notificacionJefe(pqrsf, urlPublica),
+                archivos.stream().map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
+    }
+
+    private static Adjunto adjunto(String nombre, String ruta) {
+        return new Adjunto(nombre, new File(ruta == null ? "" : ruta));
+    }
+
+    /** Aviso al SIAU con los archivos de la solicitud. Si no caben en un correo, los demás van en otros, para que lleguen todos. */
+    private void avisarConArchivos(String consecutivo, String asunto, String html, List<Adjunto> archivos) {
+        List<List<Adjunto>> correos = new ArrayList<>(List.of(new ArrayList<>()));
         long total = 0;
-        if (pqrsf.getAdjuntos() != null) {
-            for (PqrsfAdjunto a : pqrsf.getAdjuntos()) {
-                File f = a.getRutaAlmacenamiento() != null ? new File(a.getRutaAlmacenamiento()) : null;
-                if (f != null && f.isFile()) {
-                    total += f.length();
-                    lista.add(new Adjunto(a.getNombreOriginal(), f));
-                }
+        for (Adjunto a : archivos) {
+            long peso = a.archivo().length();
+            if (!a.archivo().isFile() || peso > MAX_ADJUNTOS_BYTES) {
+                log.warn("El archivo {} de {} no va en el correo ({}): se consulta en el panel", a.nombre(), consecutivo,
+                        a.archivo().isFile() ? "pesa demasiado" : "no está en el servidor");
+                continue;
             }
+            if (total + peso > MAX_ADJUNTOS_BYTES) {
+                correos.add(new ArrayList<>());
+                total = 0;
+            }
+            correos.get(correos.size() - 1).add(a);
+            total += peso;
         }
-        if (total > MAX_ADJUNTOS_BYTES) {
-            log.info("Adjuntos de {} suman {} bytes: se envía sin archivos (disponibles en el panel)", pqrsf.getConsecutivo(), total);
-            lista.clear();
+        enviarSilencioso(siauChiefEmail, asunto, html, correos.get(0));
+        for (int i = 1; i < correos.size(); i++) {
+            enviarSilencioso(siauChiefEmail, asunto + " · archivos (correo " + (i + 1) + " de " + correos.size() + ")",
+                    EmailTemplates.masArchivos(consecutivo, correos.get(i).stream().map(Adjunto::nombre).toList(), urlPublica), correos.get(i));
         }
-        enviarSilencioso(siauChiefEmail, asunto, EmailTemplates.notificacionJefe(pqrsf, urlPublica), lista);
     }
 
     @Override
     @Async
     public void enviarNotificacionCambioEstado(Pqrsf pqrsf, String estadoAnterior, String nuevoEstado, String observacion) {
-        String destino = pqrsf.getFamEmail() != null ? pqrsf.getFamEmail() : pqrsf.getPacEmail();
-        if (destino == null) return;
+        String destino = pqrsf.getFamEmail() != null && !pqrsf.getFamEmail().isBlank() ? pqrsf.getFamEmail() : pqrsf.getPacEmail();
+        if (destino == null || !destino.contains("@")) return; // las que llegan por correo pueden no traerlo
 
-        String asunto = "Actualización de su solicitud " + pqrsf.getConsecutivo() + " [" + nuevoEstado.toUpperCase() + "]";
+        String asunto = "Su solicitud " + pqrsf.getConsecutivo() + " cambió a: " + nuevoEstado;
         enviarSilencioso(destino, asunto, EmailTemplates.cambioEstado(pqrsf, estadoAnterior, nuevoEstado, observacion, urlPublica), List.of());
     }
 
@@ -122,15 +149,15 @@ public class EmailServiceImpl implements EmailService {
     @Async
     public void enviarNotificacionReintegroJefeSiau(Reintegro r) {
         String asunto = "[SIAU] Nueva solicitud de reintegro " + r.getConsecutivo();
-        // Los documentos (cédula, certificación bancaria…) no se reenvían por correo: se consultan en el panel
-        enviarSilencioso(siauChiefEmail, asunto, EmailTemplates.notificacionJefeReintegro(r, urlPublica), List.of());
+        avisarConArchivos(r.getConsecutivo(), asunto, EmailTemplates.notificacionJefeReintegro(r, urlPublica),
+                r.getAdjuntos().stream().map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
     }
 
     @Override
     @Async
     public void enviarCambioEstadoReintegro(Reintegro r, String estadoAnterior, String nuevoEstado, String observacion) {
         if (r.getPagadorCorreo() == null || !r.getPagadorCorreo().contains("@")) return;
-        String asunto = "Actualización de su solicitud de reintegro " + r.getConsecutivo() + " [" + nuevoEstado.toUpperCase() + "]";
+        String asunto = "Su solicitud de reintegro " + r.getConsecutivo() + " cambió a: " + nuevoEstado;
         enviarSilencioso(r.getPagadorCorreo(), asunto,
                 EmailTemplates.cambioEstadoReintegro(r, estadoAnterior, nuevoEstado, observacion, urlPublica), List.of());
     }
@@ -138,7 +165,7 @@ public class EmailServiceImpl implements EmailService {
     @Override
     @Async
     public void enviarNotificacionEncuestaJefeSiau(EncuestaSatisfaccion e) {
-        String asunto = "[SIAU] Nueva encuesta de satisfacción - " + e.getPacienteNombre();
+        String asunto = "[SIAU] Nueva encuesta de satisfacción " + e.getConsecutivo() + " - " + e.getPacienteNombre();
         enviarSilencioso(siauChiefEmail, asunto, EmailTemplates.notificacionEncuesta(e, urlPublica), List.of());
     }
 
@@ -146,20 +173,68 @@ public class EmailServiceImpl implements EmailService {
     @Async
     public void enviarCodigoRecuperacion(String destinoCorreo, String nombreUsuario, String codigo) {
         if (destinoCorreo == null || destinoCorreo.isBlank()) return;
-        String asunto = "Código de seguridad para restablecer su contraseña - SIAU IPS Clinical House";
-        enviarSilencioso(destinoCorreo, asunto, EmailTemplates.codigoRecuperacion(nombreUsuario, codigo, urlPublica), List.of());
+        String asunto = "Su código de verificación del panel SIAU";
+        enviarSilencioso(destinoCorreo, asunto, EmailTemplates.codigoRecuperacion(nombreUsuario, codigo), List.of(), true);
+    }
+
+    @Override
+    public boolean enviarCancelacionCorreo(String destino, String asunto, String mensaje, String mensajeId, co.clinicalhouse.pqrsf.mail.Firma firma) {
+        if (!correoHabilitado()) {
+            log.info("[SIMULACIÓN CORREO] Cancelación a {} | Asunto: {}", destino, asunto);
+            return false;
+        }
+        try {
+            enviar(destino, asunto, EmailTemplates.solicitudCancelada(mensaje, urlPublica, firma), List.of(), false,
+                    Map.of("In-Reply-To", mensajeId, "References", mensajeId));
+            return true;
+        } catch (Exception e) {
+            log.error("No se pudo enviar la cancelación a {}: {}", destino, e.getMessage());
+            throw new IllegalStateException(explicarError(e));
+        }
+    }
+
+    @Override
+    @Async
+    public void enviarAvisoSalaEspera(co.clinicalhouse.pqrsf.dto.SolicitudCorreoDTO c) {
+        String asunto = c.asunto() == null ? "" : c.asunto().replaceAll("[\\r\\n]+", " ").trim();
+        // Puede llegar al mismo buzón que se revisa: marcado como automático, nunca se toma por una PQRSF
+        enviarSilencioso(siauChiefEmail, "[SIAU] Correo por revisar en la sala de espera" + (asunto.isEmpty() ? "" : ": " + asunto),
+                EmailTemplates.avisoSalaEspera(c, urlPublica), List.of(), true, Map.of("Auto-Submitted", "auto-generated"));
+    }
+
+    @Override
+    @Async
+    public void enviarAsignacion(Pqrsf pqrsf, String destino, String nombre, String asignadaPor) {
+        enviarSilencioso(destino, "Le asignaron la " + pqrsf.getConsecutivo(), EmailTemplates.asignacion(pqrsf, nombre, asignadaPor, urlPublica), List.of(), true);
+    }
+
+    @Override
+    public boolean correoHabilitado() {
+        return mailEnabled && mailSender != null;
+    }
+
+    @Override
+    public boolean enviarAlertaSemaforo(String destino, String asunto, String html) {
+        if (!correoHabilitado()) return false;
+        try {
+            enviar(destino, asunto, html, List.of(), true);
+            return true;
+        } catch (Exception e) {
+            log.error("No se pudo enviar la alerta del semáforo a {}: {}", destino, e.getMessage());
+            return false;
+        }
     }
 
     @Override
     public boolean enviarRespuestaCiudadano(Pqrsf pqrsf, String destino, String asunto, String mensaje,
-                                            co.clinicalhouse.pqrsf.mail.Firma firma) {
+                                            co.clinicalhouse.pqrsf.mail.Firma firma, List<PqrsfAdjunto> archivos) {
         String html = EmailTemplates.respuestaCiudadano(pqrsf, mensaje, urlPublica, firma);
         if (!mailEnabled || mailSender == null) {
             log.info("[SIMULACIÓN CORREO] Respuesta a {} | Asunto: {}", destino, asunto);
             return false;
         }
         try {
-            enviar(destino, asunto, html, List.of());
+            enviar(destino, asunto, html, archivos.stream().map(a -> new Adjunto(a.getNombreOriginal(), new File(a.getRutaAlmacenamiento()))).toList(), false);
             return true;
         } catch (Exception e) {
             log.error("No se pudo enviar la respuesta a {}: {}", destino, e.getMessage());
@@ -167,9 +242,90 @@ public class EmailServiceImpl implements EmailService {
         }
     }
 
+    @Override
+    public boolean enviarSolucionReintegro(Reintegro r, String asunto, String mensaje, co.clinicalhouse.pqrsf.mail.Firma firma,
+                                           List<co.clinicalhouse.pqrsf.model.ReintegroAdjunto> archivos) {
+        if (!correoHabilitado()) {
+            log.info("[SIMULACIÓN CORREO] Solución del reintegro {} a {}", r.getConsecutivo(), r.getPagadorCorreo());
+            return false;
+        }
+        try {
+            enviar(r.getPagadorCorreo(), asunto, EmailTemplates.solucionReintegro(r, mensaje, urlPublica, firma),
+                    archivos.stream().map(a -> new Adjunto(a.getNombreOriginal(), new File(a.getRutaAlmacenamiento()))).toList(), false);
+            return true;
+        } catch (Exception e) {
+            log.error("No se pudo enviar la solución del reintegro {}: {}", r.getConsecutivo(), e.getMessage());
+            throw new IllegalStateException(explicarError(e));
+        }
+    }
+
+    /** Los avisos pueden llegar al mismo buzón que se revisa: marcados como automáticos, nunca se toman por algo nuevo. */
+    private static final Map<String, String> AVISO = Map.of("Auto-Submitted", "auto-generated");
+
+    @Override
+    @Async
+    public void enviarAvisoTutela(co.clinicalhouse.pqrsf.dto.TutelaResponseDTO t) {
+        String que = t.tipo() == null ? "Correo de una entidad pública" : t.tipo();
+        enviarSilencioso(siauChiefEmail, "[SIAU] URGENTE · " + que + (t.consecutivo() != null ? " " + t.consecutivo() : " por revisar en la sala de espera")
+                + " · " + t.tiempoRespuestaTexto(), EmailTemplates.avisoTutela(t, urlPublica), List.of(), true, AVISO);
+    }
+
+    @Override
+    @Async
+    public void enviarAsignacionTutela(co.clinicalhouse.pqrsf.dto.TutelaResponseDTO t, String destino, String nombre, String asignadaPor) {
+        enviarSilencioso(destino, "Le asignaron " + (t.consecutivo() != null ? "la " + t.consecutivo() : "una tutela en la sala de espera"),
+                EmailTemplates.asignacionTutela(t, nombre, asignadaPor, urlPublica), List.of(), true, AVISO);
+    }
+
+    @Override
+    public boolean enviarSolucionTutela(co.clinicalhouse.pqrsf.model.Tutela t, String asunto, String mensaje, co.clinicalhouse.pqrsf.mail.Firma firma,
+                                        List<co.clinicalhouse.pqrsf.model.TutelaAdjunto> archivos) {
+        if (!correoHabilitado()) {
+            log.info("[SIMULACIÓN CORREO] Respuesta de {} a {}", t.getConsecutivo(), t.getCorreoEntidad());
+            return false;
+        }
+        try {
+            enviar(t.getCorreoEntidad(), asunto, EmailTemplates.solucionTutela(t, mensaje, urlPublica, firma),
+                    archivos.stream().map(a -> new Adjunto(a.getNombreOriginal(), new File(a.getRutaAlmacenamiento()))).toList(), false);
+            return true;
+        } catch (Exception e) {
+            log.error("No se pudo enviar la respuesta de {}: {}", t.getConsecutivo(), e.getMessage());
+            throw new IllegalStateException(explicarError(e));
+        }
+    }
+
+    @Override
+    public boolean enviarSolicitudInterna(co.clinicalhouse.pqrsf.model.Salida s, co.clinicalhouse.pqrsf.mail.Firma firma) {
+        String asunto = s.getConsecutivo() + " · " + s.getAsunto();
+        String html = EmailTemplates.solicitudInterna(s, urlPublica, firma);
+        if (!mailEnabled || mailSender == null) {
+            log.info("[SIMULACIÓN CORREO] Solicitud interna {} a {}", s.getConsecutivo(), s.getCorreoDestino());
+            return false;
+        }
+        try {
+            enviar(s.getCorreoDestino(), asunto, html,
+                    s.getAdjuntos().stream().map(a -> new Adjunto(a.getNombreOriginal(), new File(a.getRutaAlmacenamiento()))).toList(), false,
+                    s.getCopia() == null ? Map.of() : Map.of("Cc", s.getCopia()));
+            return true;
+        } catch (Exception e) {
+            log.error("No se pudo enviar la solicitud interna {}: {}", s.getConsecutivo(), e.getMessage());
+            throw new IllegalStateException(explicarError(e));
+        }
+    }
+
     // ---------------------------------------------------------------------
 
     private void enviarSilencioso(String to, String asunto, String html, List<Adjunto> adjuntos) {
+        enviarSilencioso(to, asunto, html, adjuntos, false);
+    }
+
+    /** sencillo: correo automático sin logo ni «responder a» otra cuenta, para que los filtros no lo tomen por suplantación. */
+    private void enviarSilencioso(String to, String asunto, String html, List<Adjunto> adjuntos, boolean sencillo) {
+        enviarSilencioso(to, asunto, html, adjuntos, sencillo, Map.of());
+    }
+
+    private void enviarSilencioso(String to, String asunto, String html, List<Adjunto> adjuntos, boolean sencillo,
+                                  Map<String, String> encabezados) {
         if (!mailEnabled || mailSender == null) {
             log.info("[SIMULACIÓN CORREO] Para: {} | Asunto: {} | Adjuntos: {}", to, asunto, adjuntos.size());
             return;
@@ -177,7 +333,7 @@ public class EmailServiceImpl implements EmailService {
         // Reintentos ante cortes momentáneos de conexión con el servidor SMTP (p. ej. "Couldn't connect to host")
         for (int intento = 1; intento <= MAX_INTENTOS_ENVIO; intento++) {
             try {
-                enviar(to, asunto, html, adjuntos);
+                enviar(to, asunto, html, adjuntos, sencillo, encabezados);
                 return;
             } catch (Exception e) {
                 boolean reintentable = esErrorDeConexion(e) && intento < MAX_INTENTOS_ENVIO;
@@ -209,17 +365,27 @@ public class EmailServiceImpl implements EmailService {
         return false;
     }
 
-    private void enviar(String to, String asunto, String html, List<Adjunto> adjuntos) throws Exception {
+    private void enviar(String to, String asunto, String html, List<Adjunto> adjuntos, boolean sencillo) throws Exception {
+        enviar(to, asunto, html, adjuntos, sencillo, Map.of());
+    }
+
+    private void enviar(String to, String asunto, String html, List<Adjunto> adjuntos, boolean sencillo,
+                        Map<String, String> encabezados) throws Exception {
         MimeMessage message = mailSender.createMimeMessage();
+        for (Map.Entry<String, String> e : encabezados.entrySet()) {
+            // Lo importado como texto o documento no tiene Message-ID: un encabezado vacío o inventado suma puntos de spam
+            boolean referencia = e.getKey().equals("In-Reply-To") || e.getKey().equals("References");
+            if (!referencia || (e.getValue() != null && e.getValue().matches("<[^<>\\s]+@[^<>\\s]+>"))) message.setHeader(e.getKey(), e.getValue());
+        }
         MimeMessageHelper helper = new MimeMessageHelper(message, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED, "UTF-8");
         helper.setFrom(mailFrom, "SIAU IPS Clinical House");
-        helper.setReplyTo(siauChiefEmail);
-        helper.setTo(to);
+        if (!sencillo) helper.setReplyTo(siauChiefEmail);
+        helper.setTo(to.split("\\s*,\\s*"));
         helper.setSubject(asunto);
         // Texto plano + HTML: mejora la entrega (menos spam) y se lee en cualquier cliente
         helper.setText(EmailTemplates.aTextoPlano(html), html);
         // Logo en línea: se ve aunque el frontend no esté publicado en internet
-        if (LOGO.exists()) {
+        if (!sencillo && LOGO.exists()) {
             helper.addInline(EmailTemplates.CID_LOGO, LOGO, "image/png");
         }
         for (Adjunto a : adjuntos) {

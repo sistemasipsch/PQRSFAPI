@@ -35,6 +35,10 @@ public class PqrsfAdjunto {
     @Column(name = "subido_el", nullable = false, updatable = false)
     private LocalDateTime subidoEl = LocalDateTime.now();
 
+    /** true = lo envió un funcionario en la respuesta; null = lo aportó el ciudadano. */
+    @Column(name = "en_respuesta")
+    private Boolean enRespuesta;
+
     public PqrsfAdjunto() {}
 
     public PqrsfAdjunto(Pqrsf pqrsf, String nombreOriginal, String nombreAlmacenado,
@@ -47,6 +51,9 @@ public class PqrsfAdjunto {
         this.tamanoBytes = tamanoBytes;
         this.subidoEl = LocalDateTime.now();
     }
+
+    public boolean isEnRespuesta() { return Boolean.TRUE.equals(enRespuesta); }
+    public void setEnRespuesta(boolean v) { this.enRespuesta = v ? true : null; }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }

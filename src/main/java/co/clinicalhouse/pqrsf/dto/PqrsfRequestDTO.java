@@ -1,5 +1,7 @@
 package co.clinicalhouse.pqrsf.dto;
 
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -12,31 +14,40 @@ public class PqrsfRequestDTO {
 
     @NotNull(message = "La fecha de recepción es obligatoria")
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    @PastOrPresent(message = "La fecha de recepción no puede ser posterior a hoy")
     private LocalDate fechaRecepcion;
 
     // Familiar
     @NotBlank(message = "El primer apellido del familiar es obligatorio")
+    @Size(max = 80, message = "El primer apellido del familiar no puede superar 80 caracteres")
     private String famPrimerApellido;
 
-    @NotBlank(message = "El segundo apellido del familiar es obligatorio")
+    // Opcional: hay personas con un solo apellido
+    @Size(max = 80, message = "El segundo apellido del familiar no puede superar 80 caracteres")
     private String famSegundoApellido;
 
     @NotBlank(message = "El primer nombre del familiar es obligatorio")
+    @Size(max = 80, message = "El primer nombre del familiar no puede superar 80 caracteres")
     private String famPrimerNombre;
 
+    @Size(max = 80, message = "El segundo nombre del familiar no puede superar 80 caracteres")
     private String famSegundoNombre;
 
     @NotBlank(message = "El tipo de documento del familiar es obligatorio")
+    @Size(max = 50, message = "El tipo de documento del familiar no puede superar 50 caracteres")
     private String famTipoDocumento;
 
-    @NotBlank(message = "El número de documento del familiar es obligatorio")
-    @Pattern(regexp = "^[0-9]{3,15}$", message = "El número de documento del familiar solo puede contener números (entre 3 y 15 dígitos)")
+    // Vacío solo con «Adulto/Menor sin identificación» (se valida en el servicio)
+    @Pattern(regexp = "^([0-9]{3,15})?$", message = "El número de documento del familiar solo puede contener números (entre 3 y 15 dígitos)")
     private String famNumeroDocumento;
 
-    @NotBlank(message = "El correo electrónico del familiar es obligatorio")
+    // El formato PSIAU-FO-05 no pide el correo del familiar
+    @Size(max = 150, message = "El correo del familiar no puede superar 150 caracteres")
+    @Email(message = "El correo del familiar no es válido")
     private String famEmail;
 
     @NotBlank(message = "La dirección del familiar es obligatoria")
+    @Size(max = 200, message = "La dirección del familiar no puede superar 200 caracteres")
     private String famDireccion;
 
     @NotBlank(message = "El teléfono del familiar es obligatorio")
@@ -45,27 +56,35 @@ public class PqrsfRequestDTO {
 
     // Paciente
     @NotBlank(message = "El primer apellido del paciente es obligatorio")
+    @Size(max = 80, message = "El primer apellido del paciente no puede superar 80 caracteres")
     private String pacPrimerApellido;
 
-    @NotBlank(message = "El segundo apellido del paciente es obligatorio")
+    // Opcional: hay personas con un solo apellido
+    @Size(max = 80, message = "El segundo apellido del paciente no puede superar 80 caracteres")
     private String pacSegundoApellido;
 
     @NotBlank(message = "El primer nombre del paciente es obligatorio")
+    @Size(max = 80, message = "El primer nombre del paciente no puede superar 80 caracteres")
     private String pacPrimerNombre;
 
+    @Size(max = 80, message = "El segundo nombre del paciente no puede superar 80 caracteres")
     private String pacSegundoNombre;
 
     @NotBlank(message = "El tipo de documento del paciente es obligatorio")
+    @Size(max = 50, message = "El tipo de documento del paciente no puede superar 50 caracteres")
     private String pacTipoDocumento;
 
-    @NotBlank(message = "El número de documento del paciente es obligatorio")
-    @Pattern(regexp = "^[0-9]{3,15}$", message = "El número de documento del paciente solo puede contener números (entre 3 y 15 dígitos)")
+    // Vacío solo con «Adulto/Menor sin identificación» (se valida en el servicio)
+    @Pattern(regexp = "^([0-9]{3,15})?$", message = "El número de documento del paciente solo puede contener números (entre 3 y 15 dígitos)")
     private String pacNumeroDocumento;
 
     @NotBlank(message = "El correo electrónico del paciente es obligatorio")
+    @Size(max = 150, message = "El correo del paciente no puede superar 150 caracteres")
+    @Email(message = "El correo del paciente no es válido")
     private String pacEmail;
 
     @NotBlank(message = "La dirección del paciente es obligatoria")
+    @Size(max = 200, message = "La dirección del paciente no puede superar 200 caracteres")
     private String pacDireccion;
 
     @NotBlank(message = "El teléfono del paciente es obligatorio")
@@ -73,19 +92,24 @@ public class PqrsfRequestDTO {
     private String pacTelefono;
 
     @NotBlank(message = "El régimen de afiliación es obligatorio")
+    @Size(max = 50, message = "El régimen de afiliación no puede superar 50 caracteres")
     private String pacRegimen;
 
     @NotBlank(message = "La entidad (EPS) es obligatoria")
+    @Size(max = 120, message = "La entidad (EPS) no puede superar 120 caracteres")
     private String pacEntidad;
 
     @NotBlank(message = "El tipo de población es obligatorio")
+    @Size(max = 50, message = "El tipo de población no puede superar 50 caracteres")
     private String pacPoblacion;
 
     // Detalle Solicitud
     @NotBlank(message = "El tipo de solicitud es obligatorio")
+    @Pattern(regexp = "^(\\([PQRSFT]\\) .{3,25})?$", message = "El tipo de solicitud no es válido")
     private String tipoPeticion;
 
     @NotBlank(message = "La descripción de la solicitud es obligatoria")
+    @Size(max = 20000, message = "La descripción de la solicitud no puede superar 20000 caracteres")
     private String descripcionPeticion;
 
     // Forma Respuesta (A, B, C)
@@ -93,14 +117,27 @@ public class PqrsfRequestDTO {
     @Pattern(regexp = "^[ABC]$", message = "El medio de respuesta debe ser A, B o C")
     private String medioRespuesta;
 
+    @Size(max = 2000, message = "Las observaciones no pueden superar los 2000 caracteres")
+    private String observaciones;
+
+    @Size(max = 200000, message = "La firma es demasiado grande; bórrela y firme de nuevo")
+    private String firma;
+    @Pattern(regexp = "^([0-9]{3,15})?$", message = "La C.C. de quien firma solo puede contener números (entre 3 y 15 dígitos)")
+    private String firmaDocumento;
+
     // Canales
+    @Size(max = 200, message = "La dirección de respuesta no puede superar 200 caracteres")
     private String respDireccion;
+    @Size(max = 100, message = "El barrio no puede superar 100 caracteres")
     private String respBarrio;
+    @Size(max = 100, message = "El municipio no puede superar 100 caracteres")
     private String respMunicipio;
     @Pattern(regexp = "^((\\+57 )?3[0-9]{9}|\\+(?!57 )[0-9]{1,4} [0-9]{7,15})?$", message = "Celular no válido. En Colombia debe tener 10 números y empezar por 3; solo números, sin puntos, guiones, letras ni espacios")
     private String respCelular;
     @Pattern(regexp = "^(60[0-9]{8})?$", message = "Teléfono fijo no válido. Debe tener 10 números y empezar por 60 (ej. 6041234567)")
     private String respTelefono;
+    @Size(max = 150, message = "El correo de respuesta no puede superar 150 caracteres")
+    @Email(message = "El correo de respuesta no es válido")
     private String respCorreo;
 
     public PqrsfRequestDTO() {}
@@ -178,6 +215,15 @@ public class PqrsfRequestDTO {
     public String getDescripcionPeticion() { return descripcionPeticion; }
     public void setDescripcionPeticion(String descripcionPeticion) { this.descripcionPeticion = descripcionPeticion; }
 
+    public String getObservaciones() { return observaciones; }
+    public void setObservaciones(String observaciones) { this.observaciones = observaciones; }
+
+    public String getFirma() { return firma; }
+    public void setFirma(String firma) { this.firma = firma; }
+
+    public String getFirmaDocumento() { return firmaDocumento; }
+    public void setFirmaDocumento(String firmaDocumento) { this.firmaDocumento = firmaDocumento; }
+
     public String getMedioRespuesta() { return medioRespuesta; }
     public void setMedioRespuesta(String medioRespuesta) { this.medioRespuesta = medioRespuesta; }
 
@@ -201,6 +247,7 @@ public class PqrsfRequestDTO {
 
     // Autorización de tratamiento de datos personales (obligatoria para radicar)
     private Boolean aceptaTratamientoDatos;
+    @Size(max = 30, message = "La versión de la política no puede superar 30 caracteres")
     private String versionPoliticaDatos;
 
     public Boolean getAceptaTratamientoDatos() { return aceptaTratamientoDatos; }
@@ -211,6 +258,20 @@ public class PqrsfRequestDTO {
     /** Sede de la IPS (opcional): si no se elige, la solicitud queda «Sin sede» para asignarla desde el panel. */
     @Size(max = 120, message = "La sede no es válida")
     private String sede;
+
+    /** Radicación manual: consecutivo elegido; vacío = el principal. En los formularios públicos se ignora. */
+    @Size(max = 20, message = "El consecutivo no es válido")
+    private String serie;
+
+    /** Ente de control que la envió, si llegó en papel por uno. Solo se tiene en cuenta en la radicación manual. */
+    @Size(max = 150, message = "El ente de control no puede pasar de 150 caracteres")
+    private String enteControl;
+
+    public String getEnteControl() { return enteControl; }
+    public void setEnteControl(String enteControl) { this.enteControl = enteControl; }
+
+    public String getSerie() { return serie; }
+    public void setSerie(String serie) { this.serie = serie; }
 
     public String getSede() { return sede; }
     public void setSede(String sede) { this.sede = sede; }

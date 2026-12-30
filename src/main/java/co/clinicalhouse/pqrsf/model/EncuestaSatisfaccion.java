@@ -18,6 +18,10 @@ public class EncuestaSatisfaccion {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** Número de la encuesta: CH-SAT-AAAA-00001. */
+    @Column(unique = true, length = 255)
+    private String consecutivo;
+
     @Column(name = "fecha_registro", nullable = false, updatable = false)
     private LocalDateTime fechaRegistro;
 
@@ -88,8 +92,22 @@ public class EncuestaSatisfaccion {
     @Column(name = "ip_origen", length = 60)
     private String ipOrigen;
 
+    // ==================== ORIGEN DE LA RADICACIÓN ====================
+    /** WEB = formulario público; MANUAL = la registró un funcionario en el panel. Null en registros antiguos (= WEB). */
+    @Column(length = 20)
+    private String origen;
+
+    /** Funcionario que la registró (solo MANUAL). El nombre se guarda para conservarlo si la cuenta cambia. */
+    @Column(name = "radicado_por", length = 150)
+    private String radicadoPor;
+
+    @Column(name = "radicado_por_nombre", length = 120)
+    private String radicadoPorNombre;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
+    public String getConsecutivo() { return consecutivo; }
+    public void setConsecutivo(String consecutivo) { this.consecutivo = consecutivo; }
     public LocalDateTime getFechaRegistro() { return fechaRegistro; }
     public void setFechaRegistro(LocalDateTime fechaRegistro) { this.fechaRegistro = fechaRegistro; }
     public NombrePersona getPaciente() { return paciente; }
@@ -128,6 +146,12 @@ public class EncuestaSatisfaccion {
     public void setExpectativas(String expectativas) { this.expectativas = expectativas; }
     public Boolean getAceptaTratamientoDatos() { return aceptaTratamientoDatos; }
     public void setAceptaTratamientoDatos(Boolean v) { this.aceptaTratamientoDatos = v; }
+    public String getOrigen() { return origen == null ? Pqrsf.ORIGEN_WEB : origen; }
+    public void setOrigen(String origen) { this.origen = origen; }
+    public String getRadicadoPor() { return radicadoPor; }
+    public void setRadicadoPor(String v) { this.radicadoPor = v; }
+    public String getRadicadoPorNombre() { return radicadoPorNombre; }
+    public void setRadicadoPorNombre(String v) { this.radicadoPorNombre = v; }
     public String getIpOrigen() { return ipOrigen; }
     public void setIpOrigen(String ipOrigen) { this.ipOrigen = ipOrigen; }
 }

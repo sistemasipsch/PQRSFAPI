@@ -105,4 +105,14 @@ class SlaPolicyTest {
         assertEquals(Semaforo.FINALIZADO,
                 SlaPolicy.evaluar("(P) Petición", " Solucionado ", RADICACION, RADICACION.plusHours(1)).semaforo());
     }
+
+    @ParameterizedTest(name = "{0} tras {1}h → {2}")
+    @CsvSource({
+            "(P) Petición, 23, VERDE", "(P) Petición, 24, AMARILLO", "(P) Petición, 37, AMARILLO", "(P) Petición, 38, ROJO",
+            "(Q) Queja, 11, VERDE", "(Q) Queja, 12, AMARILLO", "(Q) Queja, 14, ROJO", "(Q) Queja, 30, ROJO"
+    })
+    @DisplayName("Indicadores del panel: rojo desde que faltan 10 horas")
+    void urgencia(String tipo, long horas, Semaforo esperado) {
+        assertEquals(esperado, SlaPolicy.urgencia(SlaPolicy.evaluar(tipo, "radicado", RADICACION, RADICACION.plusHours(horas))));
+    }
 }

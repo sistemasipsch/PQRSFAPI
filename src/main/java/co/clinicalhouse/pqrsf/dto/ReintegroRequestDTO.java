@@ -211,6 +211,13 @@ public class ReintegroRequestDTO {
     @Size(max = 120, message = "La sede no es válida")
     private String sede;
 
+    /** Radicación manual: consecutivo elegido; vacío = el principal. En los formularios públicos se ignora. */
+    @Size(max = 20, message = "El consecutivo no es válido")
+    private String serie;
+
+    public String getSerie() { return serie; }
+    public void setSerie(String serie) { this.serie = serie; }
+
     public String getSede() { return sede; }
     public void setSede(String sede) { this.sede = sede; }
 }

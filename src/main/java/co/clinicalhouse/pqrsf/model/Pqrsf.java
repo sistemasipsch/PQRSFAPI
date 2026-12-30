@@ -15,14 +15,25 @@ public class Pqrsf {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 30)
+    @Column(nullable = false, unique = true, length = 255)
     private String consecutivo;
+
+    /** Consecutivo CH con el que salió la respuesta que la solucionó; null si sigue abierta (o se cerró antes de existir esta numeración). */
+    @Column(name = "consecutivo_respuesta", length = 255)
+    private String consecutivoRespuesta;
+
+    public String getConsecutivoRespuesta() { return consecutivoRespuesta; }
+    public void setConsecutivoRespuesta(String consecutivoRespuesta) { this.consecutivoRespuesta = consecutivoRespuesta; }
 
     @Column(name = "fecha_recepcion", nullable = false)
     private LocalDate fechaRecepcion;
 
     @Column(name = "fecha_radicacion", nullable = false, updatable = false)
     private LocalDateTime fechaRadicacion = LocalDateTime.now();
+
+    /** Desde cuándo corre el plazo, si no es desde la radicación: la fecha del correo en las que llegaron por correo. */
+    @Column(name = "inicio_plazo", updatable = false)
+    private LocalDateTime inicioPlazo;
 
     // ==================== DATOS DEL FAMILIAR / ACOMPAÑANTE ====================
     @Column(name = "fam_primer_apellido", nullable = false, length = 80)
@@ -96,6 +107,18 @@ public class Pqrsf {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String descripcion;
 
+    /** Observaciones del formato PSIAU-FO-05 (opcional). */
+    @Column(columnDefinition = "TEXT")
+    private String observaciones;
+
+    /** Firma dibujada en el formulario: imagen PNG como data URL (opcional). */
+    @Column(columnDefinition = "TEXT")
+    private String firma;
+
+    /** C.C. de quien firma (opcional). */
+    @Column(name = "firma_documento", length = 30)
+    private String firmaDocumento;
+
     // ==================== FORMA DE RESPUESTA (A, B, o C) ====================
     @Column(name = "medio_respuesta", nullable = false, length = 2)
     private String medioRespuesta; // 'A', 'B', 'C'
@@ -135,6 +158,53 @@ public class Pqrsf {
     @Column(length = 120)
     private String area;
 
+    // ==================== ORIGEN Y AUTORÍA DE LA RADICACIÓN ====================
+    public static final String ORIGEN_WEB = "WEB";
+    public static final String ORIGEN_MANUAL = "MANUAL";
+    public static final String ORIGEN_CORREO = "CORREO";
+    /** Dato obligatorio que no venía en una solicitud recibida por correo. */
+    public static final String NO_INFORMADO = "No informado";
+
+    /** WEB = formulario público; MANUAL = la radicó un funcionario; CORREO = llegó al buzón de la jefe. Null en registros antiguos (= WEB). */
+    @Column(length = 20)
+    private String origen;
+
+    /** Ente de control por el que llegó (Supersalud, Personería…), por correo o en papel; null si la presentó una persona. */
+    @Column(name = "ente_control", length = 150)
+    private String enteControl;
+
+    /** Funcionario que radicó (solo radicación manual). El nombre se guarda para conservarlo si la cuenta cambia. */
+    @Column(name = "radicado_por", length = 150)
+    private String radicadoPor;
+
+    @Column(name = "radicado_por_nombre", length = 120)
+    private String radicadoPorNombre;
+
+    /** Funcionario que asignó el área actual (al radicar manualmente o después, desde la gestión). */
+    @Column(name = "area_asignada_por", length = 150)
+    private String areaAsignadaPor;
+
+    @Column(name = "area_asignada_por_nombre", length = 120)
+    private String areaAsignadaPorNombre;
+
+    @Column(name = "fecha_asignacion_area")
+    private LocalDateTime fechaAsignacionArea;
+
+    public String getEnteControl() { return enteControl; }
+    public void setEnteControl(String enteControl) { this.enteControl = enteControl == null || enteControl.isBlank() ? null : enteControl; }
+    public String getOrigen() { return origen; }
+    public void setOrigen(String origen) { this.origen = origen; }
+    public String getRadicadoPor() { return radicadoPor; }
+    public void setRadicadoPor(String v) { this.radicadoPor = v; }
+    public String getRadicadoPorNombre() { return radicadoPorNombre; }
+    public void setRadicadoPorNombre(String v) { this.radicadoPorNombre = v; }
+    public String getAreaAsignadaPor() { return areaAsignadaPor; }
+    public void setAreaAsignadaPor(String v) { this.areaAsignadaPor = v; }
+    public String getAreaAsignadaPorNombre() { return areaAsignadaPorNombre; }
+    public void setAreaAsignadaPorNombre(String v) { this.areaAsignadaPorNombre = v; }
+    public LocalDateTime getFechaAsignacionArea() { return fechaAsignacionArea; }
+    public void setFechaAsignacionArea(LocalDateTime v) { this.fechaAsignacionArea = v; }
+
     /** Evidencia de la autorización de tratamiento de datos dada por el ciudadano al radicar. */
     @Column(name = "acepta_tratamiento_datos")
     private Boolean aceptaTratamientoDatos;
@@ -169,6 +239,30 @@ public class Pqrsf {
     @OrderBy("fechaRegistro DESC")
     private List<TrazaPqrsf> trazas = new ArrayList<>();
 
+    // ==================== REGLAS DEL PLAZO CON LAS QUE SE RADICÓ ====================
+    // Se guardan al radicar: cambiar los tiempos en Configuración no altera las solicitudes que ya existen.
+    // Sin plazo guardado (registros anteriores a esta función) se usa la configuración vigente.
+    @Column(name = "sla_plazo_horas")
+    private Long slaPlazoHoras;
+
+    /** Parte del plazo (0-1) desde la que pasa a «por vencer». */
+    @Column(name = "sla_umbral")
+    private Double slaUmbral;
+
+    /** Horario laboral («12345|08:00|12:00|14:00|18:00»); null = horas corridas. */
+    @Column(name = "sla_jornada", length = 40)
+    private String slaJornada;
+
+    public Long getSlaPlazoHoras() { return slaPlazoHoras; }
+    public Double getSlaUmbral() { return slaUmbral; }
+    public String getSlaJornada() { return slaJornada; }
+
+    public void fijarReglas(co.clinicalhouse.pqrsf.sla.SlaPolicy.Reglas r) {
+        this.slaPlazoHoras = r.plazoHoras();
+        this.slaUmbral = r.umbral();
+        this.slaJornada = r.jornada() == null ? null : r.jornada().codigo();
+    }
+
     public Pqrsf() {}
 
     @PrePersist
@@ -192,6 +286,10 @@ public class Pqrsf {
 
     public LocalDate getFechaRecepcion() { return fechaRecepcion; }
     public void setFechaRecepcion(LocalDate fechaRecepcion) { this.fechaRecepcion = fechaRecepcion; }
+
+    /** Desde cuándo corre el plazo: la fecha del correo o, en las demás, la de radicación. */
+    public LocalDateTime getInicioPlazo() { return inicioPlazo != null ? inicioPlazo : fechaRadicacion; }
+    public void setInicioPlazo(LocalDateTime inicioPlazo) { this.inicioPlazo = inicioPlazo; }
 
     public LocalDateTime getFechaRadicacion() { return fechaRadicacion; }
     public void setFechaRadicacion(LocalDateTime fechaRadicacion) { this.fechaRadicacion = fechaRadicacion; }
@@ -264,6 +362,15 @@ public class Pqrsf {
 
     public String getDescripcion() { return descripcion; }
     public void setDescripcion(String descripcion) { this.descripcion = descripcion; }
+
+    public String getObservaciones() { return observaciones; }
+    public void setObservaciones(String observaciones) { this.observaciones = observaciones; }
+
+    public String getFirma() { return firma; }
+    public void setFirma(String firma) { this.firma = firma; }
+
+    public String getFirmaDocumento() { return firmaDocumento; }
+    public void setFirmaDocumento(String firmaDocumento) { this.firmaDocumento = firmaDocumento; }
 
     public String getMedioRespuesta() { return medioRespuesta; }
     public void setMedioRespuesta(String medioRespuesta) { this.medioRespuesta = medioRespuesta; }

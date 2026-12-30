@@ -19,8 +19,15 @@ public class Reintegro {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 40)
+    @Column(nullable = false, unique = true, length = 255)
     private String consecutivo;
+
+    /** Consecutivo CH con el que salió la respuesta que la solucionó; null si sigue abierta (o se cerró antes de existir esta numeración). */
+    @Column(name = "consecutivo_respuesta", length = 255)
+    private String consecutivoRespuesta;
+
+    public String getConsecutivoRespuesta() { return consecutivoRespuesta; }
+    public void setConsecutivoRespuesta(String consecutivoRespuesta) { this.consecutivoRespuesta = consecutivoRespuesta; }
 
     @Column(name = "fecha_recepcion", nullable = false)
     private LocalDate fechaRecepcion;
@@ -173,6 +180,18 @@ public class Reintegro {
     @Column(name = "responsable_asignado", length = 150)
     private String responsableAsignado = "Sin asignar";
 
+    // ==================== ORIGEN DE LA RADICACIÓN ====================
+    /** WEB = formulario público; MANUAL = la registró un funcionario en el panel. Null en registros antiguos (= WEB). */
+    @Column(length = 20)
+    private String origen;
+
+    /** Funcionario que la registró (solo MANUAL). El nombre se guarda para conservarlo si la cuenta cambia. */
+    @Column(name = "radicado_por", length = 150)
+    private String radicadoPor;
+
+    @Column(name = "radicado_por_nombre", length = 120)
+    private String radicadoPorNombre;
+
     @OneToMany(mappedBy = "reintegro", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("id ASC")
     private List<ReintegroAdjunto> adjuntos = new ArrayList<>();
@@ -265,6 +284,12 @@ public class Reintegro {
     public void setEstado(String estado) { this.estado = estado; }
     public String getResponsableAsignado() { return responsableAsignado; }
     public void setResponsableAsignado(String responsableAsignado) { this.responsableAsignado = responsableAsignado; }
+    public String getOrigen() { return origen == null ? Pqrsf.ORIGEN_WEB : origen; }
+    public void setOrigen(String origen) { this.origen = origen; }
+    public String getRadicadoPor() { return radicadoPor; }
+    public void setRadicadoPor(String v) { this.radicadoPor = v; }
+    public String getRadicadoPorNombre() { return radicadoPorNombre; }
+    public void setRadicadoPorNombre(String v) { this.radicadoPorNombre = v; }
     public String getSede() { return sede; }
     public void setSede(String sede) { this.sede = sede; }
     public List<ReintegroAdjunto> getAdjuntos() { return adjuntos; }

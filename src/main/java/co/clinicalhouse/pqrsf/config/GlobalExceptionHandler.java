@@ -24,7 +24,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, String>> validacion(MethodArgumentNotValidException e) {
         String msg = e.getBindingResult().getFieldErrors().stream()
-                .map(f -> f.getDefaultMessage())
+                .map(f -> f.isBindingFailure() ? "El dato «" + f.getField() + "» no tiene un formato válido." : f.getDefaultMessage())
                 .collect(Collectors.joining(" "));
         return error(HttpStatus.BAD_REQUEST, msg.isBlank() ? "Datos inválidos." : msg);
     }
@@ -33,6 +33,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
     public ResponseEntity<Map<String, String>> parametro(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException e) {
         return error(HttpStatus.BAD_REQUEST, "Parámetro inválido: " + e.getName() + ".");
+    }
+
+    /** Cuerpo de la petición ilegible (JSON mal formado). */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> cuerpo(org.springframework.http.converter.HttpMessageNotReadableException e) {
+        return error(HttpStatus.BAD_REQUEST, "Los datos enviados no se pudieron leer.");
+    }
+
+    @ExceptionHandler(java.time.format.DateTimeParseException.class)
+    public ResponseEntity<Map<String, String>> fecha(java.time.format.DateTimeParseException e) {
+        return error(HttpStatus.BAD_REQUEST, "Fecha inválida. Use el formato AAAA-MM-DD.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -63,6 +63,9 @@ public class AuthServiceImpl implements AuthService {
         this.trazaRepository = trazaRepository;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private co.clinicalhouse.pqrsf.service.TutelaService tutelas;
+
     @Override
     @PostConstruct
     @Transactional
@@ -152,12 +155,12 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = RuntimeException.class) // el intento fallido queda en la auditoría
     public LoginResponseDTO autenticar(LoginRequestDTO request, String ipOrigen, String userAgent) {
         String correoLimpio = request.getCorreo().trim().toLowerCase();
         verificarBloqueoLogin(correoLimpio);
 
-        Usuario usuario = usuarioRepository.findByCorreo(correoLimpio)
+        Usuario usuario = usuarioRepository.buscarCuenta(correoLimpio)
                 .orElse(null);
 
         if (usuario == null || !usuario.getActivo()) {
@@ -213,7 +216,8 @@ public class AuthServiceImpl implements AuthService {
                 usuario.getCorreo(),
                 ipOrigen,
                 userAgent,
-                "{\"rol\":\"" + usuario.getRol() + "\",\"nombre\":\"" + usuario.getNombre() + "\"}"
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("rol", usuario.getRol()).dato("nombre", usuario.getNombre()).json()
         );
 
         return sesion(token, usuario);
@@ -336,6 +340,7 @@ public class AuthServiceImpl implements AuthService {
             if (!asignadas.isEmpty()) {
                 pqrsfRepository.saveAll(asignadas);
             }
+            tutelas.cambiarFuncionario(nombreAnterior, nuevoNombre, adminUsuario);
         }
 
         // 2. Correo institucional
@@ -404,6 +409,10 @@ public class AuthServiceImpl implements AuthService {
         if (aplicarFirma(usuario, firma).hayCambios()) cambios.append("firma,");
 
         if (cambios.length() == 0) return usuario;
+        // El área debe existir en alguna de sus sedes (solo se revisa si cambió el área o las sedes)
+        if (cambios.indexOf("area,") >= 0 || cambios.indexOf("sedes,") >= 0) {
+            configuracionService.validarAreaEnSedes(usuario.getArea(), usuario.getSedes());
+        }
 
         // Un coordinador no puede dejar al usuario fuera de sus sedes ni con más permisos que los suyos
         alcance.validarDatos(usuario.getRol(), usuario.getSedes());
@@ -432,8 +441,13 @@ public class AuthServiceImpl implements AuthService {
     public String solicitarRecuperacion(String correo, String ipOrigen, String userAgent) {
         String correoLimpio = correo.trim().toLowerCase();
         // No se revela si el correo tiene cuenta: la respuesta al usuario es la misma en ambos casos
-        Usuario usuario = usuarioRepository.findByCorreo(correoLimpio).orElse(null);
+        Usuario usuario = usuarioRepository.buscarCuenta(correoLimpio).orElse(null);
         if (usuario == null || !Boolean.TRUE.equals(usuario.getActivo())) {
+            // Solo en el registro del servidor, para poder diagnosticar por qué no llegó el código
+            org.slf4j.LoggerFactory.getLogger(AuthServiceImpl.class).warn(
+                    "Recuperación de contraseña SIN ENVÍO: {} para {}",
+                    usuario == null ? "no existe una cuenta" : "la cuenta está inactiva",
+                    correoLimpio.replaceAll("[\\r\\n]", " "));
             return null;
         }
         intentosRecuperacion.remove(correoLimpio);
@@ -455,21 +469,18 @@ public class AuthServiceImpl implements AuthService {
         );
 
         // Envío de correo electrónico al usuario con el código de seguridad
-        try {
-            emailService.enviarCodigoRecuperacion(usuario.getCorreo(), usuario.getNombre(), codigo);
-        } catch (Exception e) {
-            // Se registra pero no se bloquea
-        }
+        co.clinicalhouse.pqrsf.util.AlGuardar.ejecutar(() ->
+                emailService.enviarCodigoRecuperacion(usuario.getCorreo(), usuario.getNombre(), codigo));
 
         return codigo;
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = RuntimeException.class) // tras varios fallos el código queda anulado de verdad
     public void confirmarRecuperacion(String correo, String codigo, String nuevoPassword,
                                       String ipOrigen, String userAgent) {
         String correoLimpio = correo.trim().toLowerCase();
-        Usuario usuario = usuarioRepository.findByCorreo(correoLimpio)
+        Usuario usuario = usuarioRepository.buscarCuenta(correoLimpio)
                 .orElseThrow(() -> new RuntimeException("El código de recuperación ingresado es inválido."));
 
         if (usuario.getCodigoRecuperacion() == null || !usuario.getCodigoRecuperacion().equals(codigo.trim())) {
@@ -557,8 +568,8 @@ public class AuthServiceImpl implements AuthService {
         nuevo.setRol(rol);
         String cargo = configuracionService.validarCargo(request.getCargo());
         nuevo.setCargo(cargo != null ? cargo : "Funcionario SIAU");
-        nuevo.setArea(configuracionService.validarArea(request.getArea()));
         nuevo.setSedes(configuracionService.validarSedes(request.getSedes()));
+        nuevo.setArea(configuracionService.validarAreaEnSedes(request.getArea(), nuevo.getSedes()));
         // Un coordinador solo crea usuarios de sus sedes y sin más permisos que los suyos
         alcance.validarDatos(nuevo.getRol(), nuevo.getSedes());
         aplicarFirma(nuevo, request.getFirma());
@@ -648,6 +659,8 @@ public class AuthServiceImpl implements AuthService {
 
         String adminUsuario = firmaAuditoria(superAdmin, usuarioSesion);
 
+        configuracionService.quitarJefe(usuario.getId());
+
         // 4. Reasignar todas las solicitudes asignadas a este funcionario a "Sin asignar"
         List<Pqrsf> solicitudesAsignadas = pqrsfRepository.findByResponsableAsignadoIgnoreCase(usuario.getNombre());
         for (Pqrsf p : solicitudesAsignadas) {
@@ -665,6 +678,7 @@ public class AuthServiceImpl implements AuthService {
         if (!solicitudesAsignadas.isEmpty()) {
             pqrsfRepository.saveAll(solicitudesAsignadas);
         }
+        tutelas.cambiarFuncionario(usuario.getNombre(), null, adminUsuario);
 
         // 5. Eliminar el usuario
         usuarioRepository.delete(usuario);
@@ -677,8 +691,9 @@ public class AuthServiceImpl implements AuthService {
                 adminUsuario,
                 ipOrigen,
                 null,
-                String.format("{\"usuarioEliminado\":\"%s\",\"nombre\":\"%s\",\"solicitudesReasignadas\":%d}",
-                        usuario.getCorreo(), usuario.getNombre(), solicitudesAsignadas.size())
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("usuarioEliminado", usuario.getCorreo()).dato("nombre", usuario.getNombre())
+                        .dato("solicitudesReasignadas", solicitudesAsignadas.size()).json()
         );
     }
 

@@ -10,6 +10,7 @@ public class PqrsfResponseDTO {
     private String consecutivo;
     private LocalDate fechaRecepcion;
     private LocalDateTime fechaRadicacion;
+    private LocalDateTime inicioPlazo;   // desde cuándo corre el plazo
 
     // Familiar
     private String famPrimerApellido;
@@ -43,6 +44,9 @@ public class PqrsfResponseDTO {
     private String descripcion;
 
     // Forma Respuesta
+    private String observaciones;
+    private String firma;             // PNG (data URL); no se envía en los listados
+    private String firmaDocumento;
     private String medioRespuesta;
     private String respDireccion;
     private String respBarrio;
@@ -63,8 +67,10 @@ public class PqrsfResponseDTO {
     private long diasTranscurridos;
     private long diasRestantes;
     private String nivelSemaforo;
+    private String urgencia; // color del indicador: rojo desde que faltan 10 horas
     private String tiempoRespuestaTexto;
     private LocalDateTime fechaActualizacion;
+    private String consecutivoRespuesta;
 
     // Listas asociadas
     private List<AdjuntoResponseDTO> adjuntos = new ArrayList<>();
@@ -81,6 +87,9 @@ public class PqrsfResponseDTO {
 
     public LocalDate getFechaRecepcion() { return fechaRecepcion; }
     public void setFechaRecepcion(LocalDate fechaRecepcion) { this.fechaRecepcion = fechaRecepcion; }
+
+    public LocalDateTime getInicioPlazo() { return inicioPlazo; }
+    public void setInicioPlazo(LocalDateTime inicioPlazo) { this.inicioPlazo = inicioPlazo; }
 
     public LocalDateTime getFechaRadicacion() { return fechaRadicacion; }
     public void setFechaRadicacion(LocalDateTime fechaRadicacion) { this.fechaRadicacion = fechaRadicacion; }
@@ -160,6 +169,15 @@ public class PqrsfResponseDTO {
     public String getDescripcion() { return descripcion; }
     public void setDescripcion(String descripcion) { this.descripcion = descripcion; }
 
+    public String getObservaciones() { return observaciones; }
+    public void setObservaciones(String observaciones) { this.observaciones = observaciones; }
+
+    public String getFirma() { return firma; }
+    public void setFirma(String firma) { this.firma = firma; }
+
+    public String getFirmaDocumento() { return firmaDocumento; }
+    public void setFirmaDocumento(String firmaDocumento) { this.firmaDocumento = firmaDocumento; }
+
     public String getMedioRespuesta() { return medioRespuesta; }
     public void setMedioRespuesta(String medioRespuesta) { this.medioRespuesta = medioRespuesta; }
 
@@ -193,11 +211,17 @@ public class PqrsfResponseDTO {
     public long getDiasRestantes() { return diasRestantes; }
     public void setDiasRestantes(long diasRestantes) { this.diasRestantes = diasRestantes; }
 
+    public String getUrgencia() { return urgencia; }
+    public void setUrgencia(String urgencia) { this.urgencia = urgencia; }
+
     public String getNivelSemaforo() { return nivelSemaforo; }
     public void setNivelSemaforo(String nivelSemaforo) { this.nivelSemaforo = nivelSemaforo; }
 
     public String getTiempoRespuestaTexto() { return tiempoRespuestaTexto; }
     public void setTiempoRespuestaTexto(String tiempoRespuestaTexto) { this.tiempoRespuestaTexto = tiempoRespuestaTexto; }
+
+    public String getConsecutivoRespuesta() { return consecutivoRespuesta; }
+    public void setConsecutivoRespuesta(String consecutivoRespuesta) { this.consecutivoRespuesta = consecutivoRespuesta; }
 
     public LocalDateTime getFechaActualizacion() { return fechaActualizacion; }
     public void setFechaActualizacion(LocalDateTime fechaActualizacion) { this.fechaActualizacion = fechaActualizacion; }
@@ -208,10 +232,40 @@ public class PqrsfResponseDTO {
     public List<TrazaResponseDTO> getTrazas() { return trazas; }
     public void setTrazas(List<TrazaResponseDTO> trazas) { this.trazas = trazas; }
 
+    // ==================== ORIGEN Y AUTORÍA DE LA RADICACIÓN ====================
+    private String origen;               // WEB | MANUAL | CORREO
+    private String enteControl;          // ente de control por el que llegó
+    private String radicadoPor;          // correo del funcionario (solo MANUAL)
+    private String radicadoPorNombre;
+    private String areaAsignadaPor;      // correo de quien asignó el área actual
+    private String areaAsignadaPorNombre;
+    private LocalDateTime fechaAsignacionArea;
+
+    public String getEnteControl() { return enteControl; }
+    public void setEnteControl(String enteControl) { this.enteControl = enteControl; }
+    public String getOrigen() { return origen; }
+    public void setOrigen(String origen) { this.origen = origen; }
+
+    public String getRadicadoPor() { return radicadoPor; }
+    public void setRadicadoPor(String radicadoPor) { this.radicadoPor = radicadoPor; }
+
+    public String getRadicadoPorNombre() { return radicadoPorNombre; }
+    public void setRadicadoPorNombre(String radicadoPorNombre) { this.radicadoPorNombre = radicadoPorNombre; }
+
+    public String getAreaAsignadaPor() { return areaAsignadaPor; }
+    public void setAreaAsignadaPor(String areaAsignadaPor) { this.areaAsignadaPor = areaAsignadaPor; }
+
+    public String getAreaAsignadaPorNombre() { return areaAsignadaPorNombre; }
+    public void setAreaAsignadaPorNombre(String areaAsignadaPorNombre) { this.areaAsignadaPorNombre = areaAsignadaPorNombre; }
+
+    public LocalDateTime getFechaAsignacionArea() { return fechaAsignacionArea; }
+    public void setFechaAsignacionArea(LocalDateTime fechaAsignacionArea) { this.fechaAsignacionArea = fechaAsignacionArea; }
+
     // ==================== SEMAFORIZACIÓN POR NIVEL DE RIESGO ====================
     private String nivelRiesgo;          // SIMPLE | PRIORIZADO | VITAL
     private String nivelRiesgoEtiqueta;  // "Riesgo simple", ...
     private long plazoHoras;
+    private boolean horasLaborales;      // el plazo se cuenta en horas laborales
     private long minutosRestantes;
     private LocalDateTime fechaLimite;
 
@@ -223,6 +277,9 @@ public class PqrsfResponseDTO {
 
     public long getPlazoHoras() { return plazoHoras; }
     public void setPlazoHoras(long plazoHoras) { this.plazoHoras = plazoHoras; }
+
+    public boolean isHorasLaborales() { return horasLaborales; }
+    public void setHorasLaborales(boolean horasLaborales) { this.horasLaborales = horasLaborales; }
 
     public long getMinutosRestantes() { return minutosRestantes; }
     public void setMinutosRestantes(long minutosRestantes) { this.minutosRestantes = minutosRestantes; }

@@ -36,11 +36,20 @@ public class FileController {
     private final PermisoService permisos;
     private final ReintegroAdjuntoRepository reintegroAdjuntoRepository;
     private final co.clinicalhouse.pqrsf.security.AlcanceSedes sedes;
+    private final co.clinicalhouse.pqrsf.repository.SolicitudCorreoRepository solicitudCorreoRepository;
+
+    @Autowired
+    private co.clinicalhouse.pqrsf.repository.SalidaRepository salidaRepository;
+
+    @Autowired
+    private co.clinicalhouse.pqrsf.repository.TutelaAdjuntoRepository tutelaAdjuntoRepository;
 
     @Autowired
     public FileController(FileStorageService fileStorageService, PqrsfAdjuntoRepository adjuntoRepository,
                           ReintegroAdjuntoRepository reintegroAdjuntoRepository, PermisoService permisos,
-                          co.clinicalhouse.pqrsf.security.AlcanceSedes sedes) {
+                          co.clinicalhouse.pqrsf.security.AlcanceSedes sedes,
+                          co.clinicalhouse.pqrsf.repository.SolicitudCorreoRepository solicitudCorreoRepository) {
+        this.solicitudCorreoRepository = solicitudCorreoRepository;
         this.sedes = sedes;
         this.fileStorageService = fileStorageService;
         this.adjuntoRepository = adjuntoRepository;
@@ -49,8 +58,8 @@ public class FileController {
     }
 
     /**
-     * Adjuntos de las solicitudes: solo funcionarios con sesión y permiso para ver la bandeja
-     * a la que pertenece el archivo (PQRSF o Reintegros).
+     * Adjuntos de las solicitudes: solo funcionarios con sesión y permiso para ver los adjuntos
+     * del módulo al que pertenece el archivo (PQRSF o Reintegros); descargarlos tiene el suyo.
      */
     @GetMapping("/{nombreArchivo:.+}")
     public ResponseEntity<Resource> descargarArchivo(
@@ -66,11 +75,26 @@ public class FileController {
         var adjuntoReintegro = adjuntoPqrsf.isPresent() ? java.util.Optional.<co.clinicalhouse.pqrsf.model.ReintegroAdjunto>empty()
                 : reintegroAdjuntoRepository.findByNombreAlmacenado(nombreArchivo);
         if (adjuntoPqrsf.isPresent()) {
-            permisos.exigir(auth, Permiso.VER_PQRSF);
-            sedes.exigir(auth, adjuntoPqrsf.get().getPqrsf().getSede());
+            Permiso accion = descargar ? Permiso.DESCARGAR_ADJUNTOS_PQRSF : Permiso.ADJUNTOS_PQRSF;
+            permisos.exigir(auth, accion);
+            sedes.exigir(auth, accion, adjuntoPqrsf.get().getPqrsf().getSede());
         } else if (adjuntoReintegro.isPresent()) {
-            permisos.exigir(auth, Permiso.VER_REINTEGROS);
-            sedes.exigir(auth, adjuntoReintegro.get().getReintegro().getSede());
+            Permiso accion = descargar ? Permiso.DESCARGAR_ADJUNTOS_REINTEGROS : Permiso.ADJUNTOS_REINTEGROS;
+            permisos.exigir(auth, accion);
+            sedes.exigir(auth, accion, adjuntoReintegro.get().getReintegro().getSede());
+        } else if (tutelaAdjuntoRepository.findByNombreAlmacenado(nombreArchivo).isPresent()) {
+            var tutela = tutelaAdjuntoRepository.findByNombreAlmacenado(nombreArchivo).get().getTutela();
+            // En la sala de espera basta con poder verla; radicada, se piden los permisos de los documentos
+            Permiso accion = !tutela.radicada() ? Permiso.ESPERA_TUTELAS : descargar ? Permiso.DESCARGAR_ADJUNTOS_TUTELAS : Permiso.ADJUNTOS_TUTELAS;
+            permisos.exigir(auth, accion);
+            sedes.exigir(auth, accion, tutela.getSede());
+        } else if (salidaRepository.findAdjunto(nombreArchivo).isPresent()) {
+            Permiso accion = descargar ? Permiso.DESCARGAR_ADJUNTOS_INTERNAS : Permiso.ADJUNTOS_INTERNAS;
+            permisos.exigir(auth, accion);
+            sedes.exigir(auth, accion, salidaRepository.findAdjunto(nombreArchivo).get().getSalida().getSede());
+        } else if (solicitudCorreoRepository.tieneArchivo(nombreArchivo)) {
+            // Correos en la sala de espera o rechazados
+            permisos.exigirAlguno(auth, Permiso.ESPERA_CORREOS, Permiso.CANCELADAS_CORREOS);
         } else {
             throw new RuntimeException("No se encontró el archivo solicitado.");
         }
@@ -100,6 +124,8 @@ public class FileController {
         return adjuntoRepository.findByNombreAlmacenado(nombreAlmacenado)
                 .map(a -> a.getNombreOriginal())
                 .or(() -> reintegroAdjuntoRepository.findByNombreAlmacenado(nombreAlmacenado).map(a -> a.getNombreOriginal()))
+                .or(() -> tutelaAdjuntoRepository.findByNombreAlmacenado(nombreAlmacenado).map(a -> a.getNombreOriginal()))
+                .or(() -> salidaRepository.findAdjunto(nombreAlmacenado).map(a -> a.getNombreOriginal()))
                 .filter(n -> n != null && !n.isBlank())
                 .orElse(nombreAlmacenado);
     }

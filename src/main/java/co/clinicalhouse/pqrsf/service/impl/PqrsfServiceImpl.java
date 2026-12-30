@@ -1,6 +1,7 @@
 package co.clinicalhouse.pqrsf.service.impl;
 
 import co.clinicalhouse.pqrsf.dto.*;
+import co.clinicalhouse.pqrsf.model.NombrePersona;
 import co.clinicalhouse.pqrsf.model.Pqrsf;
 import co.clinicalhouse.pqrsf.model.PqrsfAdjunto;
 import co.clinicalhouse.pqrsf.model.TrazaPqrsf;
@@ -9,10 +10,12 @@ import co.clinicalhouse.pqrsf.repository.PqrsfRepository;
 import co.clinicalhouse.pqrsf.repository.TrazaPqrsfRepository;
 import co.clinicalhouse.pqrsf.repository.UsuarioRepository;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy;
+import co.clinicalhouse.pqrsf.service.DatosCorreo;
 import co.clinicalhouse.pqrsf.service.AuditoriaService;
 import co.clinicalhouse.pqrsf.service.EmailService;
 import co.clinicalhouse.pqrsf.service.FileStorageService;
 import co.clinicalhouse.pqrsf.service.PqrsfService;
+import co.clinicalhouse.pqrsf.service.RecepcionCorreo;
 import co.clinicalhouse.pqrsf.security.AlcanceSedes;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import co.clinicalhouse.pqrsf.service.FormatoDescarga;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -49,8 +53,12 @@ public class PqrsfServiceImpl implements PqrsfService {
     private final AuditoriaService auditoriaService;
     private final UsuarioRepository usuarioRepository;
     private final co.clinicalhouse.pqrsf.service.ConfiguracionService configuracionService;
+    private final co.clinicalhouse.pqrsf.service.ConsecutivoService consecutivos;
+    private final co.clinicalhouse.pqrsf.service.SalidaService salidas;
 
     public static final String SIN_ASIGNAR = "Sin asignar";
+    /** Al viajar por correo los archivos crecen un tercio, y Gmail y Outlook rechazan los mensajes de más de 20 a 25 MB. */
+    private static final long MAX_RESPUESTA_BYTES = 15L * 1024 * 1024;
 
     private static final List<String> ESTADOS_VALIDOS = List.of("radicado", "revisado", "en proceso", "solucionado");
 
@@ -62,7 +70,11 @@ public class PqrsfServiceImpl implements PqrsfService {
                             EmailService emailService,
                             AuditoriaService auditoriaService,
                             UsuarioRepository usuarioRepository,
-                            co.clinicalhouse.pqrsf.service.ConfiguracionService configuracionService) {
+                            co.clinicalhouse.pqrsf.service.ConfiguracionService configuracionService,
+                            co.clinicalhouse.pqrsf.service.ConsecutivoService consecutivos,
+                            co.clinicalhouse.pqrsf.service.SalidaService salidas) {
+        this.salidas = salidas;
+        this.consecutivos = consecutivos;
         this.configuracionService = configuracionService;
         this.pqrsfRepository = pqrsfRepository;
         this.adjuntoRepository = adjuntoRepository;
@@ -71,6 +83,21 @@ public class PqrsfServiceImpl implements PqrsfService {
         this.emailService = emailService;
         this.auditoriaService = auditoriaService;
         this.usuarioRepository = usuarioRepository;
+    }
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager em;
+
+    /**
+     * La solicitud, reservada hasta terminar el cambio: si dos personas la modifican a la vez, la segunda espera y ve
+     * lo que hizo la primera (así no se cierra ni se avisa dos veces).
+     */
+    private Pqrsf paraCambiar(Long id) {
+        Pqrsf pqrsf = pqrsfRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("PQRSF no encontrada con ID: " + id));
+        em.lock(pqrsf, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE); // espera el turno…
+        em.refresh(pqrsf); // …y lee lo que haya cambiado mientras tanto
+        return pqrsf;
     }
 
     /** Normaliza "en_proceso" / "En Proceso" → "en proceso". */
@@ -89,6 +116,19 @@ public class PqrsfServiceImpl implements PqrsfService {
         }
     }
 
+    /** Guarda quién asignó el área actual y cuándo (si se quitó el área, se limpia; la traza conserva el historial). */
+    private void registrarAsignacionArea(Pqrsf p, String usuario) {
+        boolean conArea = p.getArea() != null;
+        p.setAreaAsignadaPor(conArea ? usuario : null);
+        p.setAreaAsignadaPorNombre(conArea ? nombreDe(usuario) : null);
+        p.setFechaAsignacionArea(conArea ? LocalDateTime.now() : null);
+    }
+
+    /** Nombre del funcionario a partir de su correo (el correo mismo si no se encuentra). */
+    private String nombreDe(String correo) {
+        return usuarioRepository.findByCorreo(correo).map(u -> u.getNombre()).orElse(correo);
+    }
+
     private static String resumir(String texto, int max) {
         String t = texto == null ? "" : texto.trim();
         return t.length() > max ? t.substring(0, max) + "…" : t;
@@ -99,11 +139,13 @@ public class PqrsfServiceImpl implements PqrsfService {
     public PqrsfResponseDTO asignarArea(Long id, String area, String usuarioResponsable, String ipOrigen, String userAgent) {
         Pqrsf pqrsf = pqrsfRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
-        String nueva = configuracionService.validarArea(area);
+        String nueva = configuracionService.validarAreaEnSedes(area,
+                pqrsf.getSede() == null ? List.of() : List.of(pqrsf.getSede()));
         String anterior = pqrsf.getArea();
         if (java.util.Objects.equals(anterior, nueva)) return mapearADTO(pqrsf);
 
         pqrsf.setArea(nueva);
+        registrarAsignacionArea(pqrsf, usuarioResponsable);
         pqrsf.setFechaActualizacion(LocalDateTime.now());
         pqrsf = pqrsfRepository.save(pqrsf);
 
@@ -115,7 +157,8 @@ public class PqrsfServiceImpl implements PqrsfService {
         pqrsf.addTraza(traza);
 
         auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "ASIGNACION_AREA", usuarioResponsable, ipOrigen, userAgent,
-                String.format("{\"areaAnterior\":\"%s\",\"nuevaArea\":\"%s\"}", anterior == null ? "" : anterior, nueva == null ? "" : nueva));
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("areaAnterior", anterior == null ? "" : anterior).dato("nuevaArea", nueva == null ? "" : nueva).json());
         return mapearADTO(pqrsf);
     }
 
@@ -139,8 +182,122 @@ public class PqrsfServiceImpl implements PqrsfService {
     @Transactional
     public synchronized PqrsfResponseDTO radicar(PqrsfRequestDTO dto, List<MultipartFile> files,
                                                  String ipOrigen, String userAgent) {
-        // 0. Sin autorización de tratamiento de datos no se puede radicar
-        if (!Boolean.TRUE.equals(dto.getAceptaTratamientoDatos())) {
+        return registrarSolicitud(dto, files, null, null, null, ipOrigen, userAgent);
+    }
+
+    @Override
+    @Transactional
+    public synchronized PqrsfResponseDTO radicarCorreo(PqrsfRequestDTO dto, List<MultipartFile> files, RecepcionCorreo correo,
+                                                       String ipOrigen, String userAgent) {
+        return registrarSolicitud(dto, files, null, null, correo, ipOrigen, userAgent);
+    }
+
+    /** Datos que se pueden completar en una solicitud recibida por correo: nombre para la auditoría, largo y si es obligatorio. */
+    @Override
+    @Transactional
+    public PqrsfResponseDTO completarDatos(Long id, Map<String, String> datos, String usuarioResponsable, String ipOrigen, String userAgent) {
+        Pqrsf pqrsf = pqrsfRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
+        if (!Pqrsf.ORIGEN_CORREO.equals(pqrsf.getOrigen())) {
+            throw new IllegalArgumentException("Solo se pueden completar los datos de las solicitudes que llegaron por correo.");
+        }
+        validarNoSolucionada(pqrsf);
+
+        org.springframework.beans.BeanWrapperImpl campos = new org.springframework.beans.BeanWrapperImpl(pqrsf);
+        var auditoria = new co.clinicalhouse.pqrsf.service.CambiosAuditoria().dato("consecutivo", pqrsf.getConsecutivo());
+        List<String> cambiados = new ArrayList<>();
+        DatosCorreo.revisar(datos, false).forEach((campo, valor) -> {
+            Object antes = campos.getPropertyValue(campo);
+            if (valor.equals(antes == null ? "" : antes)) return;
+            campos.setPropertyValue(campo, valor);
+            auditoria.cambio(DatosCorreo.nombre(campo), antes, valor);
+            cambiados.add(DatosCorreo.nombre(campo));
+        });
+        String comunicacion = DatosCorreo.comunicacion(datos);
+        for (String q : List.of("fam", "pac")) {
+            String numero = (String) campos.getPropertyValue(q + "NumeroDocumento");
+            campos.setPropertyValue(q + "NumeroDocumento", numeroDocumento((String) campos.getPropertyValue(q + "TipoDocumento"), numero,
+                    q.equals("fam") ? "del familiar" : "del paciente"));
+        }
+        if (cambiados.isEmpty() && comunicacion.isEmpty()) return mapearADTO(pqrsf);
+        if (!comunicacion.isEmpty()) auditoria.dato("comunicacion", comunicacion);
+
+        pqrsf.setFechaActualizacion(LocalDateTime.now());
+        pqrsf = pqrsfRepository.save(pqrsf);
+        TrazaPqrsf traza = new TrazaPqrsf(pqrsf, pqrsf.getEstado(), pqrsf.getEstado(),
+                (cambiados.isEmpty() ? "" : "Datos completados: " + String.join(", ", cambiados) + ".")
+                        + (comunicacion.isEmpty() ? "" : (cambiados.isEmpty() ? "" : " ") + "Comunicación con el paciente: " + comunicacion), usuarioResponsable);
+        trazaRepository.save(traza);
+        pqrsf.addTraza(traza);
+        auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "EDICION_DATOS", usuarioResponsable, ipOrigen, userAgent, auditoria.json());
+        return mapearADTO(pqrsf);
+    }
+
+    @Override
+    @Transactional
+    public synchronized PqrsfResponseDTO radicarManual(PqrsfRequestDTO dto, String area, List<MultipartFile> files,
+                                                       String usuarioRadicador, String ipOrigen, String userAgent) {
+        String sede = configuracionService.validarSede(dto.getSede());
+        if (sede == null) {
+            throw new IllegalArgumentException("Seleccione la sede de la solicitud.");
+        }
+        String areaValida = configuracionService.validarAreaEnSedes(area, List.of(sede));
+        if (areaValida == null) {
+            throw new IllegalArgumentException("Seleccione el área a la que corresponde la solicitud.");
+        }
+        return registrarSolicitud(dto, files, areaValida, usuarioRadicador, null, ipOrigen, userAgent);
+    }
+
+    private static String trazaCorreo(RecepcionCorreo c) {
+        StringBuilder t = new StringBuilder((c.remitente() == null || c.remitente().isBlank() ? "Un funcionario la agregó desde un correo exportado"
+                : "Llegó por correo de " + c.remitente())
+                + (c.enteControl() == null ? "" : " (ente de control: " + c.enteControl() + ")")
+                + (c.automatica() ? " y se radicó automáticamente, sin pasar por la sala de espera." : " y se aceptó en la sala de espera."));
+        t.append(c.faltantes().isEmpty() ? " Venían todos los datos del formulario." : " Datos que no venían: " + String.join(", ", c.faltantes()) + ".");
+        c.notas().forEach(n -> t.append(' ').append(Character.toUpperCase(n.charAt(0))).append(n.substring(1)).append('.'));
+        return t.append(" La autorización de tratamiento de datos no se registró: llegó por correo.").toString();
+    }
+
+    /** Correo de contacto: el del familiar si lo dio (registros anteriores) o el del paciente. */
+    private static String correoContacto(Pqrsf p) {
+        return p.getFamEmail() != null && !p.getFamEmail().isBlank() ? p.getFamEmail() : p.getPacEmail();
+    }
+
+    /** La firma debe ser una imagen PNG en base64 (así la envía el formulario); vacía = sin firma. */
+    private static String firmaValida(String firma) {
+        if (firma == null || firma.isBlank()) return null;
+        String inicio = "data:image/png;base64,";
+        if (firma.startsWith(inicio)) {
+            try {
+                byte[] png = java.util.Base64.getDecoder().decode(firma.substring(inicio.length()));
+                if (png.length > 8 && (png[0] & 0xFF) == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G') return firma;
+            } catch (IllegalArgumentException e) {
+                // no es base64: se rechaza abajo
+            }
+        }
+        throw new IllegalArgumentException("La firma no es válida; bórrela y firme de nuevo.");
+    }
+
+    /** Número de documento obligatorio, salvo «Adulto sin identificación» y «Menor sin identificación», que no llevan número. */
+    private static String numeroDocumento(String tipo, String numero, String de) {
+        if (tipo.toLowerCase().contains("sin identificaci")) return "";
+        if (numero == null || numero.isBlank()) {
+            throw new IllegalArgumentException("El número de documento " + de + " es obligatorio.");
+        }
+        return numero.trim();
+    }
+
+    /**
+     * Registro común de la solicitud. {@code radicador} es el correo del funcionario en la radicación manual,
+     * o null cuando la radica el ciudadano en el formulario público (sin área). {@code correo}: solo si llegó al buzón.
+     */
+    private PqrsfResponseDTO registrarSolicitud(PqrsfRequestDTO dto, List<MultipartFile> files, String area,
+                                                String radicador, RecepcionCorreo correo, String ipOrigen, String userAgent) {
+        boolean manual = radicador != null;
+
+        // 0. Sin autorización de tratamiento de datos no se puede radicar. Por correo no hay casilla que marcar:
+        // se radica, pero sin registrar una autorización que la persona no dio expresamente
+        if (correo == null && !Boolean.TRUE.equals(dto.getAceptaTratamientoDatos())) {
             throw new IllegalArgumentException(
                     "Para radicar su solicitud debe aceptar la política de tratamiento de datos personales.");
         }
@@ -149,37 +306,39 @@ public class PqrsfServiceImpl implements PqrsfService {
         fileStorageService.validarArchivos(files);
 
         // 2. Generar consecutivo anual: PQRSF-CH-2026-00001
-        String consecutivo = generarSiguienteConsecutivo();
+        String consecutivo = generarSiguienteConsecutivo(manual && correo == null ? dto.getSerie() : null);
 
         // 3. Mapear y construir entidad Pqrsf
         Pqrsf pqrsf = new Pqrsf();
         pqrsf.setConsecutivo(consecutivo);
         pqrsf.setFechaRecepcion(dto.getFechaRecepcion());
         pqrsf.setFechaRadicacion(LocalDateTime.now());
-        pqrsf.setAceptaTratamientoDatos(true);
-        pqrsf.setFechaAceptacionDatos(LocalDateTime.now());
-        pqrsf.setVersionPoliticaDatos(dto.getVersionPoliticaDatos() != null && !dto.getVersionPoliticaDatos().isBlank()
-                ? dto.getVersionPoliticaDatos().trim() : "sin versión");
-        pqrsf.setIpAceptacionDatos(ipOrigen);
+        if (correo == null) {
+            pqrsf.setAceptaTratamientoDatos(true);
+            pqrsf.setFechaAceptacionDatos(LocalDateTime.now());
+            pqrsf.setVersionPoliticaDatos(dto.getVersionPoliticaDatos() != null && !dto.getVersionPoliticaDatos().isBlank()
+                    ? dto.getVersionPoliticaDatos().trim() : "sin versión");
+            pqrsf.setIpAceptacionDatos(ipOrigen);
+        }
 
         // Familiar / Acompañante
-        pqrsf.setFamPrimerApellido(dto.getFamPrimerApellido().trim());
-        pqrsf.setFamSegundoApellido(dto.getFamSegundoApellido().trim());
-        pqrsf.setFamPrimerNombre(dto.getFamPrimerNombre().trim());
-        pqrsf.setFamSegundoNombre(dto.getFamSegundoNombre() != null ? dto.getFamSegundoNombre().trim() : null);
+        pqrsf.setFamPrimerApellido(NombrePersona.capitalizar(dto.getFamPrimerApellido()));
+        pqrsf.setFamSegundoApellido(dto.getFamSegundoApellido() == null ? "" : NombrePersona.capitalizar(dto.getFamSegundoApellido()));
+        pqrsf.setFamPrimerNombre(NombrePersona.capitalizar(dto.getFamPrimerNombre()));
+        pqrsf.setFamSegundoNombre(NombrePersona.capitalizar(dto.getFamSegundoNombre()));
         pqrsf.setFamTipoDocumento(dto.getFamTipoDocumento().trim());
-        pqrsf.setFamNumeroDocumento(dto.getFamNumeroDocumento().trim());
-        pqrsf.setFamEmail(dto.getFamEmail().trim().toLowerCase());
+        pqrsf.setFamNumeroDocumento(numeroDocumento(dto.getFamTipoDocumento(), dto.getFamNumeroDocumento(), "del familiar"));
+        pqrsf.setFamEmail(dto.getFamEmail() == null ? "" : dto.getFamEmail().trim().toLowerCase());
         pqrsf.setFamDireccion(dto.getFamDireccion().trim());
         pqrsf.setFamTelefono(dto.getFamTelefono().trim());
 
         // Paciente
-        pqrsf.setPacPrimerApellido(dto.getPacPrimerApellido().trim());
-        pqrsf.setPacSegundoApellido(dto.getPacSegundoApellido().trim());
-        pqrsf.setPacPrimerNombre(dto.getPacPrimerNombre().trim());
-        pqrsf.setPacSegundoNombre(dto.getPacSegundoNombre() != null ? dto.getPacSegundoNombre().trim() : null);
+        pqrsf.setPacPrimerApellido(NombrePersona.capitalizar(dto.getPacPrimerApellido()));
+        pqrsf.setPacSegundoApellido(dto.getPacSegundoApellido() == null ? "" : NombrePersona.capitalizar(dto.getPacSegundoApellido()));
+        pqrsf.setPacPrimerNombre(NombrePersona.capitalizar(dto.getPacPrimerNombre()));
+        pqrsf.setPacSegundoNombre(NombrePersona.capitalizar(dto.getPacSegundoNombre()));
         pqrsf.setPacTipoDocumento(dto.getPacTipoDocumento().trim());
-        pqrsf.setPacNumeroDocumento(dto.getPacNumeroDocumento().trim());
+        pqrsf.setPacNumeroDocumento(numeroDocumento(dto.getPacTipoDocumento(), dto.getPacNumeroDocumento(), "del paciente"));
         pqrsf.setPacEmail(dto.getPacEmail().trim().toLowerCase());
         pqrsf.setPacDireccion(dto.getPacDireccion().trim());
         pqrsf.setPacTelefono(dto.getPacTelefono().trim());
@@ -189,7 +348,13 @@ public class PqrsfServiceImpl implements PqrsfService {
 
         // Solicitud
         pqrsf.setTipoSolicitud(dto.getTipoPeticion().trim());
+        pqrsf.fijarReglas(SlaPolicy.vigentes(SlaPolicy.riesgoPara(pqrsf.getTipoSolicitud())));
         pqrsf.setDescripcion(dto.getDescripcionPeticion().trim());
+        pqrsf.setObservaciones(dto.getObservaciones() == null || dto.getObservaciones().isBlank()
+                ? null : dto.getObservaciones().trim());
+        pqrsf.setFirma(firmaValida(dto.getFirma()));
+        pqrsf.setFirmaDocumento(dto.getFirmaDocumento() == null || dto.getFirmaDocumento().isBlank()
+                ? null : dto.getFirmaDocumento().trim());
 
         // Canal de respuesta (A, B, o C)
         String canal = dto.getMedioRespuesta().trim().toUpperCase();
@@ -203,7 +368,25 @@ public class PqrsfServiceImpl implements PqrsfService {
             pqrsf.setRespCelular(dto.getRespCelular());
             pqrsf.setRespTelefonoFijo(dto.getRespTelefono());
         } else if ("C".equals(canal)) {
-            pqrsf.setRespCorreo(dto.getRespCorreo() != null ? dto.getRespCorreo().trim().toLowerCase() : pqrsf.getFamEmail());
+            pqrsf.setRespCorreo(dto.getRespCorreo() != null && !dto.getRespCorreo().isBlank()
+                    ? dto.getRespCorreo().trim().toLowerCase() : correoContacto(pqrsf));
+        }
+
+        // Origen y autoría
+        pqrsf.setOrigen(manual ? Pqrsf.ORIGEN_MANUAL : correo != null ? Pqrsf.ORIGEN_CORREO : Pqrsf.ORIGEN_WEB);
+        String ente = correo != null ? correo.enteControl() : manual ? dto.getEnteControl() : null;
+        pqrsf.setEnteControl(ente == null || ente.isBlank() ? null : ente.trim());
+        if (correo != null) {
+            // El tiempo en la sala de espera cuenta. Un correo con la fecha adelantada no da más plazo
+            if (correo.recibidoEl().isBefore(pqrsf.getFechaRadicacion())) pqrsf.setInicioPlazo(correo.recibidoEl());
+            pqrsf.setRadicadoPor(correo.aceptadaPor());
+            pqrsf.setRadicadoPorNombre(nombreDe(correo.aceptadaPor()));
+        }
+        if (manual) {
+            pqrsf.setRadicadoPor(radicador);
+            pqrsf.setRadicadoPorNombre(nombreDe(radicador));
+            pqrsf.setArea(area);
+            registrarAsignacionArea(pqrsf, radicador);
         }
 
         pqrsf.setEstado("radicado");
@@ -237,35 +420,75 @@ public class PqrsfServiceImpl implements PqrsfService {
                 pqrsf,
                 null,
                 "radicado",
-                "Radicación inicial exitosa a través del formulario web oficial SIAU.",
-                "PORTAL_WEB_PUBLICO"
+                manual
+                        ? "Radicación manual en el panel SIAU por " + pqrsf.getRadicadoPorNombre() + ". Sede: " + pqrsf.getSede()
+                                + (pqrsf.getEnteControl() == null ? "" : ". La envió un ente de control: " + pqrsf.getEnteControl())
+                                + ". El funcionario confirmó la autorización de tratamiento de datos del ciudadano."
+                        : correo != null ? trazaCorreo(correo)
+                        : "Radicación inicial exitosa a través del formulario web oficial SIAU.",
+                manual ? radicador : correo != null ? correo.aceptadaPor() : "PORTAL_WEB_PUBLICO"
         );
         trazaRepository.save(trazaInicial);
         pqrsf.addTraza(trazaInicial);
 
+        if (manual) {
+            TrazaPqrsf trazaArea = new TrazaPqrsf(pqrsf, "radicado", "radicado",
+                    "Área asignada al radicar: " + area + ". Asignada por " + pqrsf.getAreaAsignadaPorNombre() + ".",
+                    radicador);
+            // Un instante después de la radicación, para que la trazabilidad las muestre siempre en orden
+            trazaArea.setFechaRegistro(trazaInicial.getFechaRegistro().plus(Duration.ofMillis(1)));
+            trazaRepository.save(trazaArea);
+            pqrsf.addTraza(trazaArea);
+        }
+
         // 6. Registrar en AUDITORÍA del sistema
-        String detalleAuditoria = String.format(
-                "{\"consecutivo\":\"%s\",\"paciente\":\"%s %s\",\"documento\":\"%s\",\"tipo\":\"%s\",\"adjuntos\":%d}",
-                pqrsf.getConsecutivo(),
-                pqrsf.getPacPrimerNombre(),
-                pqrsf.getPacPrimerApellido(),
-                pqrsf.getPacNumeroDocumento(),
-                pqrsf.getTipoSolicitud(),
-                pqrsf.getAdjuntos().size()
-        );
+        String detalleAuditoria = new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                .dato("consecutivo", pqrsf.getConsecutivo())
+                .dato("paciente", pqrsf.getPacPrimerNombre() + " " + pqrsf.getPacPrimerApellido())
+                .dato("documento", pqrsf.getPacNumeroDocumento())
+                .dato("tipo", pqrsf.getTipoSolicitud())
+                .dato("adjuntos", pqrsf.getAdjuntos().size())
+                .json();
+        if (correo != null) {
+            detalleAuditoria = new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                    .dato("consecutivo", pqrsf.getConsecutivo())
+                    .dato("remitente", correo.remitente())
+                    .dato("paciente", pqrsf.getPacPrimerNombre() + " " + pqrsf.getPacPrimerApellido())
+                    .dato("documento", pqrsf.getPacNumeroDocumento())
+                    .dato("tipo", pqrsf.getTipoSolicitud())
+                    .dato("adjuntos", pqrsf.getAdjuntos().size())
+                    .dato("datosFaltantes", String.join(", ", correo.faltantes()))
+                    .json();
+        }
+        if (manual) {
+            detalleAuditoria = new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                    .dato("consecutivo", pqrsf.getConsecutivo())
+                    .dato("radicadoPor", pqrsf.getRadicadoPorNombre())
+                    .dato("areaAsignadaPor", pqrsf.getAreaAsignadaPorNombre())
+                    .dato("sede", pqrsf.getSede())
+                    .dato("area", area)
+                    .dato("paciente", pqrsf.getPacPrimerNombre() + " " + pqrsf.getPacPrimerApellido())
+                    .dato("documento", pqrsf.getPacNumeroDocumento())
+                    .dato("tipo", pqrsf.getTipoSolicitud())
+                    .dato("adjuntos", pqrsf.getAdjuntos().size())
+                    .json();
+        }
         auditoriaService.registrar(
                 "PQRSF",
                 pqrsf.getConsecutivo(),
-                "RADICACION",
-                pqrsf.getFamEmail(),
+                manual ? "RADICACION_MANUAL" : correo != null ? "RADICACION_CORREO" : "RADICACION",
+                manual ? radicador : correo != null ? correo.aceptadaPor() : correoContacto(pqrsf),
                 ipOrigen,
                 userAgent,
                 detalleAuditoria
         );
 
-        // 7. Notificaciones por correo
-        emailService.enviarReciboRadicacionUsuario(pqrsf);
-        emailService.enviarNotificacionTrazaJefeSiau(pqrsf);
+        // 7. Notificaciones por correo, solo cuando la solicitud ya quedó guardada
+        Pqrsf radicada = pqrsf;
+        co.clinicalhouse.pqrsf.util.AlGuardar.ejecutar(() -> {
+            if (correo == null) emailService.enviarReciboRadicacionUsuario(radicada);
+            emailService.enviarNotificacionTrazaJefeSiau(radicada);
+        });
 
         return mapearADTO(pqrsf);
     }
@@ -312,26 +535,32 @@ public class PqrsfServiceImpl implements PqrsfService {
             // Buscador por término
             if (termino != null && !termino.trim().isEmpty()) {
                 String pattern = "%" + termino.trim().toLowerCase() + "%";
-                Predicate porConsecutivo = cb.like(cb.lower(root.get("consecutivo")), pattern);
+                Predicate porConsecutivo = cb.or(cb.like(cb.lower(root.get("consecutivo")), pattern), cb.like(cb.lower(cb.coalesce(root.get("consecutivoRespuesta"), "")), pattern));
                 Predicate porNombre = cb.like(cb.lower(root.get("pacPrimerNombre")), pattern);
                 Predicate porApellido = cb.like(cb.lower(root.get("pacPrimerApellido")), pattern);
                 Predicate porDoc = cb.like(cb.lower(root.get("pacNumeroDocumento")), pattern);
-                Predicate porEmail = cb.like(cb.lower(root.get("famEmail")), pattern);
+                Predicate porEmail = cb.or(cb.like(cb.lower(root.get("famEmail")), pattern),
+                        cb.like(cb.lower(root.get("pacEmail")), pattern));
                 Predicate porSegundoApellido = cb.like(cb.lower(root.get("pacSegundoApellido")), pattern);
                 Predicate porDocFamiliar = cb.like(cb.lower(root.get("famNumeroDocumento")), pattern);
                 Predicate porNombreFamiliar = cb.like(cb.lower(root.get("famPrimerNombre")), pattern);
                 Predicate porResponsable = cb.like(cb.lower(root.get("responsableAsignado")), pattern);
                 Predicate porTipo = cb.like(cb.lower(root.get("tipoSolicitud")), pattern);
+                Predicate porEnte = cb.like(cb.lower(cb.coalesce(root.get("enteControl"), "")), pattern);
                 Predicate porDescripcion = cb.like(cb.lower(root.get("descripcion")), pattern);
                 predicates.add(cb.or(porConsecutivo, porNombre, porApellido, porDoc, porEmail, porSegundoApellido,
-                        porDocFamiliar, porNombreFamiliar, porResponsable, porTipo, porDescripcion));
+                        porDocFamiliar, porNombreFamiliar, porResponsable, porTipo, porDescripcion, porEnte));
             }
 
             query.orderBy(cb.desc(root.get("fechaRadicacion")));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
-        return pqrsfRepository.findAll(spec, pageable).map(this::mapearADTO);
+        return pqrsfRepository.findAll(spec, pageable).map(p -> {
+            PqrsfResponseDTO dto = mapearADTO(p);
+            dto.setFirma(null); // la imagen solo va en el detalle
+            return dto;
+        });
     }
 
     @Override
@@ -367,8 +596,7 @@ public class PqrsfServiceImpl implements PqrsfService {
     @Transactional
     public PqrsfResponseDTO cambiarEstado(Long id, PqrsfStatusChangeDTO dto,
                                           String usuarioResponsable, String ipOrigen, String userAgent) {
-        Pqrsf pqrsf = pqrsfRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("PQRSF no encontrada con ID: " + id));
+        Pqrsf pqrsf = paraCambiar(id);
 
         String estadoAnterior = pqrsf.getEstado();
         String nuevoEstado = normalizarEstado(dto.getNuevoEstado());
@@ -382,6 +610,7 @@ public class PqrsfServiceImpl implements PqrsfService {
         validarNoSolucionada(pqrsf);
 
         pqrsf.setEstado(nuevoEstado);
+        if ("solucionado".equals(nuevoEstado)) numerarRespuesta(pqrsf, null, usuarioResponsable);
         pqrsf.setFechaActualizacion(LocalDateTime.now());
         pqrsf = pqrsfRepository.save(pqrsf);
 
@@ -390,19 +619,20 @@ public class PqrsfServiceImpl implements PqrsfService {
                 pqrsf,
                 estadoAnterior,
                 nuevoEstado,
-                dto.getObservacion() != null ? dto.getObservacion().trim() : "Cambio de estado por la Jefe SIAU",
+                (dto.getObservacion() != null ? dto.getObservacion().trim() : "Cambio de estado por la Jefe SIAU")
+                        + ("solucionado".equals(nuevoEstado) ? " | Consecutivo de respuesta: " + pqrsf.getConsecutivoRespuesta() : ""),
                 usuarioResponsable
         );
         trazaRepository.save(traza);
         pqrsf.addTraza(traza);
 
         // Registrar en AUDITORÍA
-        String detalle = String.format(
-                "{\"estadoAnterior\":\"%s\",\"nuevoEstado\":\"%s\",\"observacion\":\"%s\"}",
-                estadoAnterior,
-                nuevoEstado,
-                dto.getObservacion() != null ? dto.getObservacion() : ""
-        );
+        String detalle = new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                .dato("estadoAnterior", estadoAnterior)
+                .dato("nuevoEstado", nuevoEstado)
+                .dato("consecutivoRespuesta", pqrsf.getConsecutivoRespuesta())
+                .dato("observacion", dto.getObservacion() != null ? dto.getObservacion() : "")
+                .json();
         auditoriaService.registrar(
                 "PQRSF",
                 pqrsf.getConsecutivo(),
@@ -413,7 +643,8 @@ public class PqrsfServiceImpl implements PqrsfService {
                 detalle
         );
 
-        emailService.enviarNotificacionCambioEstado(pqrsf, estadoAnterior, nuevoEstado, dto.getObservacion());
+        Pqrsf cambiada = pqrsf;
+        co.clinicalhouse.pqrsf.util.AlGuardar.ejecutar(() -> emailService.enviarNotificacionCambioEstado(cambiada, estadoAnterior, nuevoEstado, dto.getObservacion()));
 
         return mapearADTO(pqrsf);
     }
@@ -422,8 +653,7 @@ public class PqrsfServiceImpl implements PqrsfService {
     @Transactional
     public PqrsfResponseDTO asignarResponsable(Long id, String responsable, String observacion,
                                                String usuarioResponsable, String ipOrigen, String userAgent) {
-        Pqrsf pqrsf = pqrsfRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("PQRSF no encontrada con ID: " + id));
+        Pqrsf pqrsf = paraCambiar(id);
 
         // El responsable debe ser un funcionario activo del sistema (o "Sin asignar")
         String nombre = responsable == null ? "" : responsable.trim();
@@ -458,22 +688,32 @@ public class PqrsfServiceImpl implements PqrsfService {
                 usuarioResponsable,
                 ipOrigen,
                 userAgent,
-                String.format("{\"responsableAnterior\":\"%s\",\"nuevoResponsable\":\"%s\"}", anterior, responsable)
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("responsableAnterior", anterior).dato("nuevoResponsable", responsable).json()
         );
+
+        // Aviso al nuevo encargado (no si ya lo era o si la solicitud está cerrada)
+        if (!nombre.equalsIgnoreCase(anterior) && !"solucionado".equals(normalizarEstado(pqrsf.getEstado()))) {
+            Pqrsf asignada = pqrsf;
+            usuarioRepository.findByActivoTrueOrderByNombreAsc().stream().filter(u -> u.getNombre().equalsIgnoreCase(nombre)).findFirst()
+                    .ifPresent(u -> {
+                        String quien = nombreDe(usuarioResponsable);
+                        co.clinicalhouse.pqrsf.util.AlGuardar.ejecutar(() -> emailService.enviarAsignacion(asignada, u.getCorreo(), u.getNombre(), quien));
+                    });
+        }
 
         return mapearADTO(pqrsf);
     }
 
     @Override
     @Transactional
-    public PqrsfResponseDTO responderPorCorreo(Long id, RespuestaCorreoDTO dto, String usuarioResponsable,
+    public PqrsfResponseDTO responderPorCorreo(Long id, RespuestaCorreoDTO dto, List<MultipartFile> files, String usuarioResponsable,
                                                String ipOrigen, String userAgent) {
-        Pqrsf pqrsf = pqrsfRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
+        Pqrsf pqrsf = paraCambiar(id); // dos respuestas a la vez no deben tomar dos consecutivos
 
         String destino = dto.getCorreoDestino() != null && !dto.getCorreoDestino().isBlank()
                 ? dto.getCorreoDestino().trim().toLowerCase()
-                : (pqrsf.getRespCorreo() != null && !pqrsf.getRespCorreo().isBlank() ? pqrsf.getRespCorreo() : pqrsf.getFamEmail());
+                : (pqrsf.getRespCorreo() != null && !pqrsf.getRespCorreo().isBlank() ? pqrsf.getRespCorreo() : correoContacto(pqrsf));
 
         if (destino == null || !destino.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
             throw new IllegalArgumentException("El correo de destino no es válido.");
@@ -482,11 +722,22 @@ public class PqrsfServiceImpl implements PqrsfService {
         // Firma del funcionario que responde (Mi perfil → Firma de correo)
         co.clinicalhouse.pqrsf.mail.Firma firma = co.clinicalhouse.pqrsf.mail.Firma.de(
                 usuarioRepository.findByCorreo(usuarioResponsable).orElse(null));
-        boolean enviadoSmtp = emailService.enviarRespuestaCiudadano(pqrsf, destino, dto.getAsunto().trim(), dto.getMensaje().trim(), firma);
-
         String estadoAnterior = pqrsf.getEstado();
         // Si ya estaba solucionada se mantiene así (el estado solucionado no se revierte)
         String estadoFinal = dto.isMarcarSolucionado() ? "solucionado" : estadoAnterior;
+        // Antes de enviar, para que el número vaya en el correo; si el envío falla no se gasta
+        if ("solucionado".equals(normalizarEstado(estadoFinal))) numerarRespuesta(pqrsf, destino, usuarioResponsable);
+        List<PqrsfAdjunto> enviados = guardarDeRespuesta(pqrsf, files);
+        boolean enviadoSmtp;
+        try {
+            enviadoSmtp = emailService.enviarRespuestaCiudadano(pqrsf, destino, dto.getAsunto().trim(), dto.getMensaje().trim(), firma, enviados);
+        } catch (RuntimeException e) {
+            // No salió: los archivos no quedan en la solicitud
+            enviados.forEach(a -> new java.io.File(a.getRutaAlmacenamiento()).delete());
+            throw e;
+        }
+        for (PqrsfAdjunto a : enviados) pqrsf.addAdjunto(adjuntoRepository.save(a));
+
         pqrsf.setEstado(estadoFinal);
         pqrsf.setFechaActualizacion(LocalDateTime.now());
         pqrsf = pqrsfRepository.save(pqrsf);
@@ -498,9 +749,13 @@ public class PqrsfServiceImpl implements PqrsfService {
                 estadoAnterior,
                 estadoFinal,
                 "Respuesta enviada por correo a " + destino + (enviadoSmtp ? "" : " (modo simulación)") +
-                        " | Asunto: " + dto.getAsunto().trim() + " | " + resumen,
+                        (pqrsf.getConsecutivoRespuesta() == null ? "" : " | Consecutivo de respuesta: " + pqrsf.getConsecutivoRespuesta()) +
+                        " | Asunto: " + dto.getAsunto().trim() +
+                        (enviados.isEmpty() ? "" : " | Archivos enviados: "
+                                + enviados.stream().map(PqrsfAdjunto::getNombreOriginal).collect(Collectors.joining(", "))) +
+                        " | " + resumen,
                 usuarioResponsable
-        );
+        ).conRespuesta(destino, dto.getAsunto().trim(), dto.getMensaje().trim());
         trazaRepository.save(traza);
         pqrsf.addTraza(traza);
 
@@ -511,11 +766,41 @@ public class PqrsfServiceImpl implements PqrsfService {
                 usuarioResponsable,
                 ipOrigen,
                 userAgent,
-                String.format("{\"destino\":\"%s\",\"smtp\":%s,\"marcarSolucionado\":%s}",
-                        destino, enviadoSmtp, dto.isMarcarSolucionado())
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria()
+                        .dato("consecutivoRespuesta", pqrsf.getConsecutivoRespuesta())
+                        .dato("destino", destino).dato("smtp", enviadoSmtp).dato("marcarSolucionado", dto.isMarcarSolucionado())
+                        .dato("archivos", enviados.isEmpty() ? null : enviados.stream().map(PqrsfAdjunto::getNombreOriginal).collect(Collectors.joining(", ")))
+                        .json()
         );
 
         return mapearADTO(pqrsf);
+    }
+
+    /** Guarda en el servidor los archivos que acompañan la respuesta (los mismos formatos y cantidad que los del ciudadano). */
+    /** Una sola vez por solicitud: las respuestas posteriores llevan el mismo número. */
+    private void numerarRespuesta(Pqrsf p, String destino, String usuario) {
+        if (p.getConsecutivoRespuesta() == null) {
+            p.setConsecutivoRespuesta(salidas.numerarRespuesta(co.clinicalhouse.pqrsf.model.Salida.PQRSF, p.getConsecutivo(), p.getSede(), destino, usuario));
+        }
+    }
+
+    private List<PqrsfAdjunto> guardarDeRespuesta(Pqrsf pqrsf, List<MultipartFile> files) {
+        List<MultipartFile> lista = files == null ? List.of() : files.stream().filter(f -> f != null && !f.isEmpty()).toList();
+        fileStorageService.validarArchivos(lista);
+        if (lista.stream().mapToLong(MultipartFile::getSize).sum() > MAX_RESPUESTA_BYTES) {
+            throw new IllegalArgumentException("Los archivos de la respuesta suman más de 15 MB y el correo no los recibiría. Envíe menos archivos o más livianos.");
+        }
+        List<PqrsfAdjunto> guardados = new java.util.ArrayList<>();
+        for (MultipartFile f : lista) {
+            // Algunos navegadores mandan la ruta completa: solo interesa el nombre
+            String nombre = f.getOriginalFilename() == null ? "archivo" : f.getOriginalFilename().replaceAll(".*[/\\\\]", "").replaceAll("\\p{Cntrl}", "");
+            String almacenado = fileStorageService.guardarArchivo(f, "resp_");
+            PqrsfAdjunto a = new PqrsfAdjunto(pqrsf, nombre, almacenado, fileStorageService.getRutaAlmacenamiento().resolve(almacenado).toString(),
+                    f.getContentType() != null ? f.getContentType() : "application/octet-stream", f.getSize());
+            a.setEnRespuesta(true);
+            guardados.add(a);
+        }
+        return guardados;
     }
 
     @Override
@@ -527,7 +812,21 @@ public class PqrsfServiceImpl implements PqrsfService {
         long enProceso = contar(alcance, "en proceso");
         long solucionados = contar(alcance, "solucionado");
 
-        return new DashboardStatsDTO(total, radicados, revisados, enProceso, solucionados);
+        DashboardStatsDTO stats = new DashboardStatsDTO(total, radicados, revisados, enProceso, solucionados);
+        for (Pqrsf p : pqrsfRepository.findAbiertas()) {
+            if (!AlcanceSedes.visible(alcance, p.getSede())) continue;
+            SlaPolicy.Evaluacion sla = SlaPolicy.evaluar(p);
+            if (sla.semaforo() != SlaPolicy.Semaforo.ROJO && "radicado".equalsIgnoreCase(p.getEstado())) {
+                stats.setNuevas(stats.getNuevas() + 1);
+            }
+            switch (SlaPolicy.urgencia(sla)) {
+                case VERDE -> stats.setVerde(stats.getVerde() + 1);
+                case AMARILLO -> stats.setAmarillo(stats.getAmarillo() + 1);
+                case ROJO -> stats.setRojo(stats.getRojo() + 1);
+                default -> { }
+            }
+        }
+        return stats;
     }
 
     /** Cuenta las solicitudes visibles para el usuario (opcionalmente de un estado). */
@@ -551,18 +850,42 @@ public class PqrsfServiceImpl implements PqrsfService {
         if (java.util.Objects.equals(anterior, nueva)) return mapearADTO(pqrsf);
 
         pqrsf.setSede(nueva);
+        salidas.moverDeSede(pqrsf.getConsecutivoRespuesta(), nueva);
+        // Si el área no existe en la nueva sede, se quita: hay que asignarle una de esa sede
+        String areaQuitada = nueva != null && pqrsf.getArea() != null
+                && !configuracionService.areaEnSedes(pqrsf.getArea(), List.of(nueva)) ? pqrsf.getArea() : null;
+        if (areaQuitada != null) {
+            pqrsf.setArea(null);
+            registrarAsignacionArea(pqrsf, usuarioResponsable);
+        }
         pqrsf.setFechaActualizacion(LocalDateTime.now());
         pqrsf = pqrsfRepository.save(pqrsf);
 
         TrazaPqrsf traza = new TrazaPqrsf(pqrsf, pqrsf.getEstado(), pqrsf.getEstado(),
                 nueva == null ? "Se quitó la sede (" + anterior + ")." : "Sede: " + nueva
-                        + (anterior != null ? " (antes: " + anterior + ")" : ""),
+                        + (anterior != null ? " (antes: " + anterior + ")" : "")
+                        + (areaQuitada != null ? ". Se quitó el área «" + areaQuitada + "» porque no pertenece a esta sede." : ""),
                 usuarioResponsable);
         trazaRepository.save(traza);
         pqrsf.addTraza(traza);
 
         auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "ASIGNACION_SEDE", usuarioResponsable, ipOrigen, userAgent,
-                new co.clinicalhouse.pqrsf.service.CambiosAuditoria().cambio("Sede", anterior, nueva).json());
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria().cambio("Sede", anterior, nueva)
+                        .cambio("Área", areaQuitada, areaQuitada == null ? null : "Sin área").json());
+        return mapearADTO(pqrsf);
+    }
+
+    @Override
+    @Transactional
+    public PqrsfResponseDTO registrarDescarga(Long id, String formato, String usuario, String ipOrigen, String userAgent) {
+        FormatoDescarga f = FormatoDescarga.de(formato);
+        Pqrsf pqrsf = pqrsfRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
+        // No cambia la fecha de actualización: descargar no es una gestión sobre la solicitud
+        TrazaPqrsf traza = new TrazaPqrsf(pqrsf, pqrsf.getEstado(), pqrsf.getEstado(), f.descripcion(), usuario);
+        trazaRepository.save(traza);
+        pqrsf.addTraza(traza);
+        auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), f.accion(), usuario, ipOrigen, userAgent, null);
         return mapearADTO(pqrsf);
     }
 
@@ -708,7 +1031,7 @@ public class PqrsfServiceImpl implements PqrsfService {
                     ? p.getResponsableAsignado().trim() : "Sin asignar";
             porResp.computeIfAbsent(resp, k -> new ArrayList<>()).add(p);
 
-            totalDias += Duration.between(p.getFechaRadicacion(), LocalDateTime.now()).toDays();
+            totalDias += Duration.between(p.getInicioPlazo(), LocalDateTime.now()).toDays();
 
             switch (sla.semaforo()) {
                 case FINALIZADO -> solucionados++;
@@ -817,12 +1140,9 @@ public class PqrsfServiceImpl implements PqrsfService {
     /**
      * Consecutivo anual: PQRSF-CH-2026-00001. La numeración vuelve a 00001 cada año.
      */
-    private synchronized String generarSiguienteConsecutivo() {
+    private String generarSiguienteConsecutivo(String elegido) {
         // Año en hora de Colombia: el 01/01 a las 12:00 a. m. arranca de nuevo en 00001
-        return co.clinicalhouse.pqrsf.util.ConsecutivoAnual.siguiente(
-                "PQRSF-CH",
-                co.clinicalhouse.pqrsf.util.ConsecutivoAnual.anioActual(java.time.Clock.systemUTC()),
-                pqrsfRepository::findMayorConsecutivo,
+        return consecutivos.siguienteCon(elegido, co.clinicalhouse.pqrsf.service.ConsecutivoService.PQRSF, pqrsfRepository::findMayorConsecutivo,
                 c -> pqrsfRepository.findByConsecutivo(c).isPresent());
     }
 
@@ -830,8 +1150,10 @@ public class PqrsfServiceImpl implements PqrsfService {
         PqrsfResponseDTO dto = new PqrsfResponseDTO();
         dto.setId(p.getId());
         dto.setConsecutivo(p.getConsecutivo().toUpperCase());
+        dto.setConsecutivoRespuesta(p.getConsecutivoRespuesta());
         dto.setFechaRecepcion(p.getFechaRecepcion());
         dto.setFechaRadicacion(p.getFechaRadicacion());
+        dto.setInicioPlazo(p.getInicioPlazo());
 
         // Familiar
         dto.setFamPrimerApellido(p.getFamPrimerApellido());
@@ -840,7 +1162,8 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setFamSegundoNombre(p.getFamSegundoNombre());
         dto.setFamNombreCompleto(p.getFamPrimerNombre() + " " +
                 (p.getFamSegundoNombre() != null ? p.getFamSegundoNombre() + " " : "") +
-                p.getFamPrimerApellido() + " " + p.getFamSegundoApellido());
+                p.getFamPrimerApellido() +
+                (p.getFamSegundoApellido() != null && !p.getFamSegundoApellido().isBlank() ? " " + p.getFamSegundoApellido() : ""));
         dto.setFamTipoDocumento(p.getFamTipoDocumento());
         dto.setFamNumeroDocumento(p.getFamNumeroDocumento());
         dto.setFamEmail(p.getFamEmail());
@@ -854,7 +1177,8 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setPacSegundoNombre(p.getPacSegundoNombre());
         dto.setPacNombreCompleto(p.getPacPrimerNombre() + " " +
                 (p.getPacSegundoNombre() != null ? p.getPacSegundoNombre() + " " : "") +
-                p.getPacPrimerApellido() + " " + p.getPacSegundoApellido());
+                p.getPacPrimerApellido() +
+                (p.getPacSegundoApellido() != null && !p.getPacSegundoApellido().isBlank() ? " " + p.getPacSegundoApellido() : ""));
         dto.setPacTipoDocumento(p.getPacTipoDocumento());
         dto.setPacNumeroDocumento(p.getPacNumeroDocumento());
         dto.setPacEmail(p.getPacEmail());
@@ -867,6 +1191,9 @@ public class PqrsfServiceImpl implements PqrsfService {
         // Solicitud
         dto.setTipoSolicitud(p.getTipoSolicitud());
         dto.setDescripcion(p.getDescripcion());
+        dto.setObservaciones(p.getObservaciones());
+        dto.setFirma(p.getFirma());
+        dto.setFirmaDocumento(p.getFirmaDocumento());
 
         // Respuesta
         dto.setMedioRespuesta(p.getMedioRespuesta());
@@ -882,21 +1209,30 @@ public class PqrsfServiceImpl implements PqrsfService {
         dto.setResponsableAsignado(p.getResponsableAsignado() != null && !p.getResponsableAsignado().isBlank() ? p.getResponsableAsignado() : SIN_ASIGNAR);
         dto.setArea(p.getArea());
         dto.setSede(p.getSede());
+        dto.setEnteControl(p.getEnteControl());
+        dto.setOrigen(p.getOrigen() != null ? p.getOrigen() : Pqrsf.ORIGEN_WEB);
+        dto.setRadicadoPor(p.getRadicadoPor());
+        dto.setRadicadoPorNombre(p.getRadicadoPorNombre());
+        dto.setAreaAsignadaPor(p.getAreaAsignadaPor());
+        dto.setAreaAsignadaPorNombre(p.getAreaAsignadaPorNombre());
+        dto.setFechaAsignacionArea(p.getFechaAsignacionArea());
         dto.setFechaActualizacion(p.getFechaActualizacion());
 
         // ==================== SEMAFORIZACIÓN AUTOMÁTICA POR NIVEL DE RIESGO ====================
-        long diasTranscurridos = Duration.between(p.getFechaRadicacion(), LocalDateTime.now()).toDays();
+        long diasTranscurridos = Duration.between(p.getInicioPlazo(), LocalDateTime.now()).toDays();
         dto.setDiasTranscurridos(diasTranscurridos);
 
         SlaPolicy.Evaluacion sla = SlaPolicy.evaluar(p);
         dto.setNivelRiesgo(sla.riesgo().name());
         dto.setNivelRiesgoEtiqueta(sla.riesgo().getEtiqueta());
-        dto.setPlazoHoras(sla.riesgo().getPlazoHoras());
+        dto.setPlazoHoras(sla.plazoHoras());
+        dto.setHorasLaborales(sla.laboral());
         dto.setFechaLimite(sla.fechaLimite());
         dto.setMinutosRestantes(sla.minutosRestantes());
         dto.setNivelSemaforo(sla.semaforo().name());
+        dto.setUrgencia(SlaPolicy.urgencia(sla).name());
         dto.setTiempoRespuestaTexto(sla.texto());
-        dto.setDiasRestantes(Math.max(0, sla.minutosRestantes() / (60 * 24)));
+        dto.setDiasRestantes(Math.max(0, Duration.between(LocalDateTime.now(), sla.fechaLimite()).toDays()));
 
         // Adjuntos
         if (p.getAdjuntos() != null) {
@@ -907,7 +1243,8 @@ public class PqrsfServiceImpl implements PqrsfService {
                     a.getTipoMime(),
                     a.getTamanoBytes(),
                     "/api/files/" + a.getNombreAlmacenado(),
-                    a.getSubidoEl()
+                    a.getSubidoEl(),
+                    a.isEnRespuesta()
             )).collect(Collectors.toList()));
         }
 

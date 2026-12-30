@@ -83,6 +83,13 @@ public class EncuestaRequestDTO {
     public void setTelefono(String v) { this.telefono = v; }
     public String getEntidad() { return entidad; }
     public void setEntidad(String v) { this.entidad = v; }
+    /** Radicación manual: consecutivo elegido; vacío = el principal. En los formularios públicos se ignora. */
+    @Size(max = 20, message = "El consecutivo no es válido")
+    private String serie;
+
+    public String getSerie() { return serie; }
+    public void setSerie(String serie) { this.serie = serie; }
+
     public String getSede() { return sede; }
     public void setSede(String v) { this.sede = v; }
     public String getServicio() { return servicio; }

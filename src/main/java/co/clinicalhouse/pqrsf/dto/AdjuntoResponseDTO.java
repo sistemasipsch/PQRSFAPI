@@ -10,11 +10,13 @@ public class AdjuntoResponseDTO {
     private Long tamanoBytes;
     private String urlDescarga;
     private LocalDateTime subidoEl;
+    private boolean enRespuesta; // lo envió un funcionario en la respuesta
 
     public AdjuntoResponseDTO() {}
 
     public AdjuntoResponseDTO(Long id, String nombreOriginal, String nombreAlmacenado,
-                              String tipoMime, Long tamanoBytes, String urlDescarga, LocalDateTime subidoEl) {
+                              String tipoMime, Long tamanoBytes, String urlDescarga, LocalDateTime subidoEl, boolean enRespuesta) {
+        this.enRespuesta = enRespuesta;
         this.id = id;
         this.nombreOriginal = nombreOriginal;
         this.nombreAlmacenado = nombreAlmacenado;
@@ -23,6 +25,9 @@ public class AdjuntoResponseDTO {
         this.urlDescarga = urlDescarga;
         this.subidoEl = subidoEl;
     }
+
+    public boolean isEnRespuesta() { return enRespuesta; }
+    public void setEnRespuesta(boolean enRespuesta) { this.enRespuesta = enRespuesta; }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }

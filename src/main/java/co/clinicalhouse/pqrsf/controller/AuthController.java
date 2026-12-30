@@ -1,11 +1,13 @@
 package co.clinicalhouse.pqrsf.controller;
 
+import co.clinicalhouse.pqrsf.util.IpOrigen;
 import co.clinicalhouse.pqrsf.dto.ActualizarPerfilDTO;
 import co.clinicalhouse.pqrsf.dto.CrearUsuarioRequestDTO;
 import co.clinicalhouse.pqrsf.dto.LoginRequestDTO;
 import co.clinicalhouse.pqrsf.dto.LoginResponseDTO;
 import co.clinicalhouse.pqrsf.model.Usuario;
 import co.clinicalhouse.pqrsf.security.AccesoUsuariosService;
+import co.clinicalhouse.pqrsf.security.Permiso;
 import co.clinicalhouse.pqrsf.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -42,7 +44,7 @@ public class AuthController {
             @Valid @RequestBody LoginRequestDTO request,
             HttpServletRequest httpRequest) {
 
-        String ipOrigen = extraerIp(httpRequest);
+        String ipOrigen = IpOrigen.de(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
 
         try {
@@ -67,7 +69,7 @@ public class AuthController {
             return ResponseEntity.badRequest().body(Map.of("message", "El correo es obligatorio"));
         }
 
-        String ipOrigen = extraerIp(httpRequest);
+        String ipOrigen = IpOrigen.de(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
 
         try {
@@ -96,7 +98,7 @@ public class AuthController {
             return ResponseEntity.badRequest().body(Map.of("message", "Todos los campos son obligatorios"));
         }
 
-        String ipOrigen = extraerIp(httpRequest);
+        String ipOrigen = IpOrigen.de(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
 
         try {
@@ -137,15 +139,14 @@ public class AuthController {
     }
 
     // =====================================================================
-    // MÓDULO DE USUARIOS: Super Administrador (todos) y coordinadores de sede (los de sus sedes).
-    // Eliminar sigue siendo exclusivo del Super Administrador.
+    // MÓDULO DE USUARIOS: Super Administrador (todos) y coordinadores de sede (los de sus sedes), cada acción con su permiso.
     // =====================================================================
 
     /** Listar usuarios: todos (Super Admin) o los de sus sedes (coordinador de sede). */
     @GetMapping("/usuarios")
     public ResponseEntity<List<Usuario>> listarUsuarios(
             Authentication auth) {
-        return ResponseEntity.ok(authService.listarUsuarios(accesoUsuarios.alcance(auth.getName())));
+        return ResponseEntity.ok(authService.listarUsuarios(accesoUsuarios.alcance(auth.getName(), Permiso.VER_USUARIOS)));
     }
 
     /** Crear usuario (Super Admin, o coordinador de sede con sedes suyas). */
@@ -154,7 +155,7 @@ public class AuthController {
             @RequestBody CrearUsuarioRequestDTO nuevo,
             Authentication auth,
             HttpServletRequest request) {
-        Usuario creado = authService.crearUsuario(nuevo, accesoUsuarios.alcance(auth.getName()), extraerIp(request));
+        Usuario creado = authService.crearUsuario(nuevo, accesoUsuarios.alcance(auth.getName(), Permiso.CREAR_USUARIOS), IpOrigen.de(request));
         return ResponseEntity.status(HttpStatus.CREATED).body(creado);
     }
 
@@ -168,7 +169,7 @@ public class AuthController {
             HttpServletRequest request) {
 
         LoginResponseDTO sesion = authService.actualizarPerfil(
-                auth.getName(), dto, extraerIp(request), request.getHeader("User-Agent"));
+                auth.getName(), dto, IpOrigen.de(request), request.getHeader("User-Agent"));
         return ResponseEntity.ok(sesion);
     }
 
@@ -179,7 +180,7 @@ public class AuthController {
             Authentication auth,
             HttpServletRequest request) {
         return ResponseEntity.ok(authService.actualizarFirma(
-                auth.getName(), firma, extraerIp(request), request.getHeader("User-Agent")));
+                auth.getName(), firma, IpOrigen.de(request), request.getHeader("User-Agent")));
     }
 
     /** Activar o desactivar un usuario (Super Admin o coordinador de su sede). */
@@ -189,13 +190,14 @@ public class AuthController {
             @RequestBody Map<String, Boolean> payload,
             Authentication auth,
             HttpServletRequest request) {
-        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName());
+        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName(),
+                Boolean.TRUE.equals(payload.get("activo")) ? Permiso.ACTIVAR_USUARIOS : Permiso.DESACTIVAR_USUARIOS);
 
         Boolean activo = payload.get("activo");
         if (activo == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "El parámetro 'activo' es obligatorio."));
         }
-        return ResponseEntity.ok(authService.cambiarEstadoUsuario(id, activo, alcance, extraerIp(request)));
+        return ResponseEntity.ok(authService.cambiarEstadoUsuario(id, activo, alcance, IpOrigen.de(request)));
     }
 
     /** Editar un usuario (nombre, correo, cargo, área, sedes, rol, firma) (Super Admin o coordinador de su sede). */
@@ -205,7 +207,7 @@ public class AuthController {
             @RequestBody Map<String, Object> payload,
             Authentication auth,
             HttpServletRequest request) {
-        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName());
+        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName(), Permiso.EDITAR_USUARIOS);
         try {
             Usuario actualizado = authService.editarUsuario(
                     id,
@@ -217,7 +219,7 @@ public class AuthController {
                     texto(payload, "rol"),
                     payload.get("firma") instanceof Map<?, ?> f ? mapaTexto(f) : null,
                     alcance,
-                    extraerIp(request)
+                    IpOrigen.de(request)
             );
             return ResponseEntity.ok(actualizado);
         } catch (IllegalArgumentException e) {
@@ -233,18 +235,19 @@ public class AuthController {
             Authentication auth,
             HttpServletRequest request) {
         return ResponseEntity.ok(authService.cambiarPasswordUsuario(id, payload.get("nuevoPassword"),
-                accesoUsuarios.alcance(auth.getName()), extraerIp(request)));
+                accesoUsuarios.alcance(auth.getName(), Permiso.CLAVE_USUARIOS), IpOrigen.de(request)));
     }
 
-    /** Eliminar usuario permanentemente (solo Super Administrador). */
+    /** Eliminar usuario permanentemente (Super Admin, o coordinador de su sede con ese permiso). */
     @DeleteMapping("/usuarios/{id}")
     public ResponseEntity<?> eliminarUsuario(
             @PathVariable Long id,
             Authentication auth,
             HttpServletRequest request) {
-        String superAdmin = accesoUsuarios.verificar(auth.getName());
+        AccesoUsuariosService.Alcance alcance = accesoUsuarios.alcance(auth.getName(), Permiso.ELIMINAR_USUARIOS);
+        usuarioRepository.findById(id).ifPresent(alcance::exigir);
         try {
-            authService.eliminarUsuario(id, superAdmin, auth.getName(), extraerIp(request));
+            authService.eliminarUsuario(id, alcance.correo(), auth.getName(), IpOrigen.de(request));
             return ResponseEntity.ok(Map.of("message", "Usuario eliminado exitosamente."));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -260,13 +263,5 @@ public class AuthController {
     private static String texto(Map<String, Object> m, String clave) {
         Object v = m.get(clave);
         return v == null ? null : v.toString();
-    }
-
-    private String extraerIp(HttpServletRequest request) {
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isEmpty()) {
-            return xf.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

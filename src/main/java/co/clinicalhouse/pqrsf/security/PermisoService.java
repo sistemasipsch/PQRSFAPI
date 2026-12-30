@@ -60,6 +60,14 @@ public class PermisoService {
 
     /** código del rol (en mayúsculas) → permisos */
     private final Map<String, Set<Permiso>> cache = new ConcurrentHashMap<>();
+    /** código del rol → permisos que tiene en todas las sedes */
+    private final Map<String, Set<Permiso>> enTodas = new ConcurrentHashMap<>();
+
+    /** Módulos que se publican cuando la IPS lo decida. Apagado, nadie tiene sus permisos (tampoco el Super Administrador) y no aparece en el panel. */
+    @org.springframework.beans.factory.annotation.Value("${app.modulos.tutelas:false}")
+    private boolean tutelas;
+    @org.springframework.beans.factory.annotation.Value("${app.modulos.satisfaccion-servicios:false}")
+    private boolean satisfaccionServicios;
 
     public PermisoService(PermisoRolRepository permisoRolRepository, RolRepository rolRepository,
                           PermisoCargoRepository permisoCargoRepository, CargoRepository cargoRepository,
@@ -78,8 +86,10 @@ public class PermisoService {
 
     @Transactional
     public void inicializar() {
+        separarPermisosAnteriores();
         limpiarPermisosEliminados();
         if (rolRepository.count() == 0) migrarARoles();
+        separarAlcance();
         recargar();
     }
 
@@ -95,7 +105,8 @@ public class PermisoService {
         for (PermisoCargo pc : permisoCargoRepository.findAll()) {
             agregar(porCargo.computeIfAbsent(clave(pc.getCargo()), k -> EnumSet.noneOf(Permiso.class)), pc.getPermiso());
         }
-        for (Cargo c : cargoRepository.findAll()) porCargo.putIfAbsent(clave(c.getNombre()), EnumSet.noneOf(Permiso.class));
+        // Instalación nueva (nunca hubo permisos por cargo): cada usuario se queda con los de su rol
+        if (!porCargo.isEmpty()) for (Cargo c : cargoRepository.findAll()) porCargo.putIfAbsent(clave(c.getNombre()), EnumSet.noneOf(Permiso.class));
 
         permisoRolRepository.deleteAll(); // restos de una versión anterior que guardaba permisos por rol
         permisoRolRepository.flush();
@@ -150,23 +161,108 @@ public class PermisoService {
         recargar();
     }
 
+    /**
+     * Da a un rol todos los permisos de un módulo nuevo, si no los tiene. Se usa una sola vez, al aparecer el módulo.
+     * Quien ve las PQRSF de todas las sedes queda con el mismo alcance.
+     */
+    @Transactional
+    public void otorgarGrupo(String rol, String grupo) {
+        if (rolRepository.findByCodigoIgnoreCase(rol).isEmpty()) return;
+        Set<String> tiene = new HashSet<>();
+        permisoRolRepository.findByRol(rol).forEach(pr -> tiene.add(pr.getPermiso()));
+        boolean todas = tiene.contains(Permiso.LISTAR_PQRSF.enTodas());
+        for (Permiso p : Permiso.values()) {
+            if (!p.getGrupo().equals(grupo)) continue;
+            if (tiene.add(p.name())) permisoRolRepository.save(new PermisoRol(rol, p.name()));
+            if (todas && p.isPorSede() && tiene.add(p.enTodas())) permisoRolRepository.save(new PermisoRol(rol, p.enTodas()));
+        }
+        recargar();
+    }
+
     private void recargar() {
         cache.clear();
+        enTodas.clear();
         for (Rol r : rolRepository.findAll()) cache.put(r.getCodigo().toUpperCase(Locale.ROOT), EnumSet.noneOf(Permiso.class));
         for (PermisoRol pr : permisoRolRepository.findAll()) {
+            if (pr.getPermiso().endsWith(Permiso.TODAS)) {
+                agregar(enTodas.computeIfAbsent(pr.getRol().toUpperCase(Locale.ROOT), k -> EnumSet.noneOf(Permiso.class)),
+                        pr.getPermiso().substring(0, pr.getPermiso().length() - Permiso.TODAS.length()));
+                continue;
+            }
             agregar(cache.computeIfAbsent(pr.getRol().toUpperCase(Locale.ROOT), k -> EnumSet.noneOf(Permiso.class)), pr.getPermiso());
+        }
+    }
+
+    /** Los permisos que agrupaban varias acciones pasan a ser uno por acción, en los mismos roles. Después no queda ninguno y no hace nada. */
+    private void separarPermisosAnteriores() {
+        List<PermisoRol> filas = permisoRolRepository.findAll();
+        Set<String> tiene = new HashSet<>();
+        filas.forEach(f -> tiene.add(f.getRol() + "|" + f.getPermiso()));
+        for (PermisoRol f : filas) {
+            for (Permiso p : Permiso.ANTERIORES.getOrDefault(sinAlcance(f.getPermiso()), Set.of())) {
+                if (f.getPermiso().endsWith(Permiso.TODAS)) {
+                    if (p.isPorSede() && tiene.add(f.getRol() + "|" + p.enTodas())) permisoRolRepository.save(new PermisoRol(f.getRol(), p.enTodas()));
+                    continue;
+                }
+                if (tiene.add(f.getRol() + "|" + p.name())) permisoRolRepository.save(new PermisoRol(f.getRol(), p.name()));
+                // Los modales no distinguían sede: quien los administraba sigue con todos
+                if ("GESTIONAR_MODALES".equals(f.getPermiso()) && tiene.add(f.getRol() + "|" + p.enTodas())) {
+                    permisoRolRepository.save(new PermisoRol(f.getRol(), p.enTodas()));
+                }
+            }
+        }
+    }
+
+    /**
+     * «Ver todas las sedes» era uno solo para todo: ahora cada permiso por sede tiene su alcance. Los roles que lo tenían quedan con
+     * «todas las sedes» en los suyos. Los de Usuarios ya eran solo de sus sedes y siguen así; los de Modales no distinguían sede.
+     */
+    private void separarAlcance() {
+        permisoRolRepository.flush();
+        List<PermisoRol> filas = permisoRolRepository.findAll();
+        List<PermisoRol> anteriores = filas.stream().filter(x -> Permiso.VER_TODAS_SEDES.name().equals(x.getPermiso())).toList();
+        if (anteriores.isEmpty()) return;
+        Set<String> roles = new HashSet<>();
+        anteriores.forEach(x -> roles.add(x.getRol()));
+        Set<String> tiene = new HashSet<>();
+        filas.forEach(x -> tiene.add(x.getRol() + "|" + x.getPermiso()));
+        for (PermisoRol x : filas) {
+            Permiso p = permiso(x.getPermiso());
+            if (p == null || !p.isPorSede() || "Usuarios".equals(p.getGrupo())) continue;
+            if ((roles.contains(x.getRol()) || "Modales".equals(p.getGrupo())) && tiene.add(x.getRol() + "|" + p.enTodas())) {
+                permisoRolRepository.save(new PermisoRol(x.getRol(), p.enTodas()));
+            }
+        }
+        permisoRolRepository.deleteAll(anteriores);
+    }
+
+    private static String sinAlcance(String codigo) {
+        return codigo.endsWith(Permiso.TODAS) ? codigo.substring(0, codigo.length() - Permiso.TODAS.length()) : codigo;
+    }
+
+    private static Permiso permiso(String codigo) {
+        try {
+            return Permiso.valueOf(codigo);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 
     /** Borra de la base los permisos que ya no existen en el sistema (p. ej. RESPONDER_WHATSAPP). */
     private void limpiarPermisosEliminados() {
         Set<String> vigentes = new HashSet<>();
-        for (Permiso p : Permiso.values()) vigentes.add(p.name());
-        permisoCargoRepository.deleteAll(permisoCargoRepository.findAll().stream().filter(pc -> !vigentes.contains(pc.getPermiso())).toList());
+        for (Permiso p : Permiso.values()) {
+            vigentes.add(p.name());
+            if (p.isPorSede()) vigentes.add(p.enTodas());
+        }
+        permisoCargoRepository.deleteAll(permisoCargoRepository.findAll().stream()
+                .filter(pc -> !vigentes.contains(pc.getPermiso()) && !Permiso.ANTERIORES.containsKey(pc.getPermiso())).toList());
         permisoRolRepository.deleteAll(permisoRolRepository.findAll().stream().filter(pr -> !vigentes.contains(pr.getPermiso())).toList());
     }
 
     private static void agregar(Set<Permiso> set, String codigo) {
+        set.addAll(Permiso.ANTERIORES.getOrDefault(codigo, Set.of()));
+        if (Permiso.ANTERIORES.containsKey(codigo)) return;
         try {
             set.add(Permiso.valueOf(codigo));
         } catch (IllegalArgumentException ignorado) {
@@ -182,6 +278,14 @@ public class PermisoService {
     // CONSULTA
     // =====================================================================
 
+    private boolean apagado(Permiso p) {
+        return switch (p.getGrupo()) {
+            case "Tutelas", "Tipos de tutela" -> !tutelas;
+            case "Satisfacción de servicios" -> !satisfaccionServicios;
+            default -> false;
+        };
+    }
+
     /** Permisos efectivos de un usuario según su rol. */
     public Set<Permiso> permisosDe(Usuario u) {
         if (u == null) return EnumSet.noneOf(Permiso.class);
@@ -189,13 +293,27 @@ public class PermisoService {
     }
 
     public Set<Permiso> permisosDe(String rol) {
-        if (SUPER_ADMIN.equalsIgnoreCase(rol)) return EnumSet.allOf(Permiso.class);
-        Set<Permiso> set = rol == null ? null : cache.get(rol.trim().toUpperCase(Locale.ROOT));
-        return set == null ? EnumSet.noneOf(Permiso.class) : EnumSet.copyOf((EnumSet<Permiso>) set);
+        Set<Permiso> set = SUPER_ADMIN.equalsIgnoreCase(rol) ? EnumSet.allOf(Permiso.class)
+                : rol == null ? null : cache.get(rol.trim().toUpperCase(Locale.ROOT));
+        if (set == null) return EnumSet.noneOf(Permiso.class);
+        Set<Permiso> efectivos = EnumSet.copyOf((EnumSet<Permiso>) set);
+        efectivos.removeIf(this::apagado);
+        return efectivos;
     }
 
     public List<String> codigosDe(Usuario u) {
-        return permisosDe(u).stream().map(Enum::name).toList();
+        return u == null ? List.of() : codigosDeRol(u.getRol());
+    }
+
+    public boolean tiene(Authentication auth, Permiso permiso) {
+        return permisosDe(rolDe(auth)).contains(permiso);
+    }
+
+    /** ¿El rol tiene el permiso en todas las sedes, y no solo en las del usuario? */
+    public boolean enTodasLasSedes(String rol, Permiso permiso) {
+        if (SUPER_ADMIN.equalsIgnoreCase(rol)) return true;
+        return rol != null && permisosDe(rol).contains(permiso)
+                && enTodas.getOrDefault(rol.trim().toUpperCase(Locale.ROOT), Set.of()).contains(permiso);
     }
 
     /**
@@ -235,11 +353,50 @@ public class PermisoService {
         }
     }
 
-    /** Lanza 403 si el usuario no es Super Administrador. */
-    public void exigirSuperAdmin(Authentication auth) {
-        if (!SUPER_ADMIN.equalsIgnoreCase(rolDe(auth))) {
-            throw new SecurityException("Solo un Super Administrador puede realizar esta acción.");
+    /** Lanza 403 si no tiene ninguno de los permisos. */
+    public void exigirAlguno(Authentication auth, Permiso... alguno) {
+        Set<Permiso> tiene = permisosDe(rolDe(auth));
+        if (Arrays.stream(alguno).noneMatch(tiene::contains)) {
+            throw new AccessDeniedException("Sin permiso: " + Arrays.toString(alguno));
         }
+    }
+
+    /**
+     * Quien administra roles sin ser Super Administrador solo toca los que no tienen más permisos que él:
+     * así nadie puede darse, ni quitarle a otro, algo que no tiene. El rol Super Administrador queda siempre fuera.
+     */
+    public void exigirRolAlcanzable(Authentication auth, String rol) {
+        String propio = rolDe(auth);
+        if (SUPER_ADMIN.equalsIgnoreCase(propio)) return;
+        if (SUPER_ADMIN.equalsIgnoreCase(rol) || !codigosDeRol(propio).containsAll(codigosDeRol(rol))) {
+            throw new SecurityException("Ese rol tiene permisos que usted no tiene. Pídaselo a un Super Administrador.");
+        }
+    }
+
+    public void exigirRolAlcanzable(Authentication auth, Long id) {
+        rolRepository.findById(id).ifPresent(r -> exigirRolAlcanzable(auth, r.getCodigo()));
+    }
+
+    /** Solo se dan o se quitan permisos que uno mismo tiene. */
+    public void exigirCambiosPropios(Authentication auth, String rol, List<String> codigos) {
+        String propio = rolDe(auth);
+        if (SUPER_ADMIN.equalsIgnoreCase(propio)) return;
+        Set<String> cambian = new HashSet<>(codigosDeRol(rol));
+        Set<String> pedidos = new HashSet<>(codigos);
+        Set<String> iguales = new HashSet<>(cambian);
+        iguales.retainAll(pedidos);
+        cambian.addAll(pedidos);
+        cambian.removeAll(iguales);
+        if (!codigosDeRol(propio).containsAll(cambian)) {
+            throw new SecurityException("Solo puede dar o quitar permisos que usted tiene.");
+        }
+    }
+
+    /** Activa o desactiva un rol sin tocar lo demás. */
+    @Transactional
+    public Rol cambiarEstadoRol(Long id, boolean activo, String usuario, String ip) {
+        Rol r = rolRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Rol no encontrado."));
+        return guardarRol(id, r.getNombre(), r.getDescripcion(), activo, null, usuario, ip);
     }
 
     // =====================================================================
@@ -282,9 +439,9 @@ public class PermisoService {
         Rol guardado = rolRepository.save(rol);
 
         if (id == null && copiarDe != null && !copiarDe.isBlank()) {
-            Set<Permiso> base = permisosDe(copiarDe);
+            List<String> base = codigosDeRol(copiarDe);
             if (!SUPER_ADMIN.equalsIgnoreCase(copiarDe)) {
-                base.forEach(p -> permisoRolRepository.save(new PermisoRol(guardado.getCodigo(), p.name())));
+                base.forEach(p -> permisoRolRepository.save(new PermisoRol(guardado.getCodigo(), p)));
             }
         }
         recargar();
@@ -349,8 +506,10 @@ public class PermisoService {
     @Transactional(readOnly = true)
     public Map<String, Object> matriz() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("permisos", Arrays.stream(Permiso.values()).map(p -> Map.of(
-                "codigo", p.name(), "descripcion", p.getDescripcion(), "grupo", p.getGrupo())).toList());
+        m.put("permisos", Arrays.stream(Permiso.values()).filter(p -> p != Permiso.VER_TODAS_SEDES && !apagado(p)).map(p -> Map.of(
+                "porSede", p.isPorSede(),
+                "codigo", p.name(), "descripcion", p.getDescripcion(), "grupo", p.getGrupo(),
+                "requiere", p.getRequiere() == null ? "" : p.getRequiere())).toList());
 
         List<Usuario> usuarios = usuarioRepository.findAll();
         List<Map<String, Object>> roles = new ArrayList<>();
@@ -377,22 +536,38 @@ public class PermisoService {
         if (SUPER_ADMIN.equals(r.getCodigo())) {
             throw new IllegalArgumentException("El Super administrador siempre tiene todos los permisos.");
         }
-        Set<Permiso> nuevos = EnumSet.noneOf(Permiso.class);
+        Set<String> nuevos = new java.util.LinkedHashSet<>();
+        Set<String> enTodasPedidos = new java.util.LinkedHashSet<>();
         for (String cod : codigos == null ? List.<String>of() : codigos) {
-            try {
-                nuevos.add(Permiso.valueOf(cod));
-            } catch (IllegalArgumentException e) {
+            boolean todas = cod.endsWith(Permiso.TODAS);
+            Permiso p = permiso(todas ? cod.substring(0, cod.length() - Permiso.TODAS.length()) : cod);
+            if (p == null || p == Permiso.VER_TODAS_SEDES || (todas && !p.isPorSede())) {
                 throw new IllegalArgumentException("Permiso no reconocido: " + cod);
             }
+            if (todas) enTodasPedidos.add(p.name());
+            else nuevos.add(p.name());
         }
-        permisoRolRepository.deleteAll(permisoRolRepository.findByRol(r.getCodigo()));
+        enTodasPedidos.stream().filter(nuevos::contains).toList().forEach(p -> nuevos.add(p + Permiso.TODAS)); // el alcance solo vale con el permiso
+        // Los de un módulo apagado no se ven en la pantalla: se conservan para cuando se encienda
+        permisoRolRepository.deleteAll(permisoRolRepository.findByRol(r.getCodigo()).stream().filter(pr -> {
+            Permiso p = permiso(sinAlcance(pr.getPermiso()));
+            return p == null || !apagado(p);
+        }).toList());
+        nuevos.removeIf(c -> apagado(permiso(sinAlcance(c))));
         permisoRolRepository.flush(); // los borrados antes de insertar (restricción única rol + permiso)
-        nuevos.forEach(p -> permisoRolRepository.save(new PermisoRol(r.getCodigo(), p.name())));
+        nuevos.forEach(p -> permisoRolRepository.save(new PermisoRol(r.getCodigo(), p)));
         recargar();
         return r.getCodigo();
     }
 
+    /** Códigos de los permisos del rol; los que tiene en todas las sedes llevan además su código con {@link Permiso#TODAS}. */
     public List<String> codigosDeRol(String rol) {
-        return permisosDe(rol).stream().map(Enum::name).toList();
+        List<String> codigos = new ArrayList<>();
+        for (Permiso p : permisosDe(rol)) {
+            if (p == Permiso.VER_TODAS_SEDES) continue;
+            codigos.add(p.name());
+            if (p.isPorSede() && enTodasLasSedes(rol, p)) codigos.add(p.enTodas());
+        }
+        return codigos;
     }
 }

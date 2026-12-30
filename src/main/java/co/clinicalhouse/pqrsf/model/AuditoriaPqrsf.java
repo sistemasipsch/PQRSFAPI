@@ -14,7 +14,7 @@ public class AuditoriaPqrsf {
     @Column(nullable = false, length = 50)
     private String entidad; // 'PQRSF', 'USUARIO', 'ADJUNTO', 'SISTEMA'
 
-    @Column(name = "entidad_id", length = 50)
+    @Column(name = "entidad_id", length = 255)
     private String entidadId; // ID numérico o consecutivo 'pqrs-ch-0001'
 
     @Column(nullable = false, length = 50)

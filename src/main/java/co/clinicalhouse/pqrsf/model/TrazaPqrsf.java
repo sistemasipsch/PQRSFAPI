@@ -32,6 +32,16 @@ public class TrazaPqrsf {
     @Column(name = "fecha_registro", nullable = false, updatable = false)
     private LocalDateTime fechaRegistro = LocalDateTime.now();
 
+    /** Lo que se le envió a la persona, completo (solo en las respuestas por correo). */
+    @Column(name = "correo_destino", length = 1000)
+    private String correoDestino;
+
+    @Column(length = 300)
+    private String asunto;
+
+    @Column(columnDefinition = "TEXT")
+    private String mensaje;
+
     public TrazaPqrsf() {}
 
     public TrazaPqrsf(Pqrsf pqrsf, String estadoAnterior, String estadoNuevo,
@@ -64,4 +74,16 @@ public class TrazaPqrsf {
 
     public LocalDateTime getFechaRegistro() { return fechaRegistro; }
     public void setFechaRegistro(LocalDateTime fechaRegistro) { this.fechaRegistro = fechaRegistro; }
+
+    public String getCorreoDestino() { return correoDestino; }
+    public String getAsunto() { return asunto; }
+    public String getMensaje() { return mensaje; }
+
+    /** Deja en el movimiento la respuesta que se envió. */
+    public TrazaPqrsf conRespuesta(String correoDestino, String asunto, String mensaje) {
+        this.correoDestino = correoDestino;
+        this.asunto = asunto;
+        this.mensaje = mensaje;
+        return this;
+    }
 }

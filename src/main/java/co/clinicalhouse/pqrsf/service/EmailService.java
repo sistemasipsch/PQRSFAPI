@@ -6,6 +6,22 @@ public interface EmailService {
     /** Correo de verificación / constancia al ciudadano (remitente y paciente). */
     void enviarReciboRadicacionUsuario(Pqrsf pqrsf);
 
+    /** Responde el correo con el que llegó una solicitud: ya quedó registrada, con qué número y qué datos faltaron. */
+    void responderCorreoRadicado(co.clinicalhouse.pqrsf.dto.PqrsfResponseDTO pqrsf, String destino, String asunto, String mensajeId,
+                                 java.util.List<String> faltantes);
+
+    /**
+     * Le explica a quien escribió por qué su correo no se radicó. Síncrono: false = el correo del sistema está desactivado;
+     * lanza {@link IllegalStateException} si no se pudo enviar.
+     */
+    boolean enviarCancelacionCorreo(String destino, String asunto, String mensaje, String mensajeId, co.clinicalhouse.pqrsf.mail.Firma firma);
+
+    /** Avisa al jefe SIAU que llegó un correo a la sala de espera y hay que revisarlo. */
+    void enviarAvisoSalaEspera(co.clinicalhouse.pqrsf.dto.SolicitudCorreoDTO correo);
+
+    /** Avisa a un funcionario que quedó encargado de una PQRSF. */
+    void enviarAsignacion(Pqrsf pqrsf, String destino, String nombre, String asignadaPor);
+
     /** Notificación de nueva solicitud a la Jefe SIAU. */
     void enviarNotificacionTrazaJefeSiau(Pqrsf pqrsf);
 
@@ -23,6 +39,32 @@ public interface EmailService {
     /** Aviso de nueva encuesta de satisfacción al SIAU. */
     void enviarNotificacionEncuestaJefeSiau(co.clinicalhouse.pqrsf.model.EncuestaSatisfaccion encuesta);
 
+    /** ¿Se envían correos de verdad? (false = modo simulación). */
+    boolean correoHabilitado();
+
+    /**
+     * Envía una solicitud interna a otra entidad. Síncrono: false = el correo del sistema está desactivado;
+     * lanza {@link IllegalStateException} si no se pudo enviar.
+     */
+    boolean enviarSolicitudInterna(co.clinicalhouse.pqrsf.model.Salida solicitud, co.clinicalhouse.pqrsf.mail.Firma firma);
+
+    /** Respuesta con la que se soluciona un reintegro. Síncrono, igual que la solicitud interna. */
+    boolean enviarSolucionReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro, String asunto, String mensaje, co.clinicalhouse.pqrsf.mail.Firma firma,
+                                    java.util.List<co.clinicalhouse.pqrsf.model.ReintegroAdjunto> archivos);
+
+    /** Avisa al jefe SIAU que llegó una tutela o un requerimiento: radicado, o en la sala de espera si hay que revisarlo. */
+    void enviarAvisoTutela(co.clinicalhouse.pqrsf.dto.TutelaResponseDTO tutela);
+
+    /** Avisa a un funcionario que quedó encargado de una tutela. */
+    void enviarAsignacionTutela(co.clinicalhouse.pqrsf.dto.TutelaResponseDTO tutela, String destino, String nombre, String asignadaPor);
+
+    /** Respuesta al juzgado o al ente de control, a {@code tutela.getCorreoEntidad()}. Síncrono, igual que la solicitud interna. */
+    boolean enviarSolucionTutela(co.clinicalhouse.pqrsf.model.Tutela tutela, String asunto, String mensaje, co.clinicalhouse.pqrsf.mail.Firma firma,
+                                 java.util.List<co.clinicalhouse.pqrsf.model.TutelaAdjunto> archivos);
+
+    /** Aviso del semáforo a un funcionario. Síncrono: devuelve true solo si el correo salió. */
+    boolean enviarAlertaSemaforo(String destino, String asunto, String html);
+
     void enviarCodigoRecuperacion(String destinoCorreo, String nombreUsuario, String codigo);
 
     /**
@@ -31,5 +73,5 @@ public interface EmailService {
      * @throws IllegalStateException si el servidor de correo rechaza el envío.
      */
     boolean enviarRespuestaCiudadano(Pqrsf pqrsf, String destino, String asunto, String mensaje,
-                                     co.clinicalhouse.pqrsf.mail.Firma firma);
+                                     co.clinicalhouse.pqrsf.mail.Firma firma, java.util.List<co.clinicalhouse.pqrsf.model.PqrsfAdjunto> archivos);
 }

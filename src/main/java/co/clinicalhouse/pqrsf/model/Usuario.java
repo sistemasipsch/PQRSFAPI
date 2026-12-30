@@ -163,6 +163,13 @@ public class Usuario {
     public LocalDateTime getActualizadoEl() { return actualizadoEl; }
     public void setActualizadoEl(LocalDateTime actualizadoEl) { this.actualizadoEl = actualizadoEl; }
 
+    /** Última vez que abrió la campanilla: lo posterior se muestra como no leído. */
+    @Column(name = "notificaciones_vistas_el")
+    @JsonIgnore
+    private LocalDateTime notificacionesVistasEl;
+
+    public LocalDateTime getNotificacionesVistasEl() { return notificacionesVistasEl; }
+
     public Long getEncuestaVistaHastaId() { return encuestaVistaHastaId; }
     public void setEncuestaVistaHastaId(Long encuestaVistaHastaId) { this.encuestaVistaHastaId = encuestaVistaHastaId; }
 }

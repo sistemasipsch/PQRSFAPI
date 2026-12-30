@@ -14,24 +14,34 @@ import co.clinicalhouse.pqrsf.repository.PqrsfRepository;
 import co.clinicalhouse.pqrsf.repository.ReintegroRepository;
 import co.clinicalhouse.pqrsf.repository.SedeRepository;
 import co.clinicalhouse.pqrsf.repository.UsuarioRepository;
+import co.clinicalhouse.pqrsf.sla.Jornada;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy;
 import co.clinicalhouse.pqrsf.sla.SlaPolicy.NivelRiesgo;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DayOfWeek;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Catálogos y parámetros editables desde el panel: tiempos de respuesta (SLA), áreas y cargos. */
 @Service
 public class ConfiguracionService {
 
     private static final String CLAVE_UMBRAL = "UMBRAL";
+    private static final String SUFIJO_LABORAL = "_LABORAL";       // SIMPLE_LABORAL… = 1 si cuenta horas laborales
+    private static final String CLAVE_DIAS = "JORNADA_DIAS";        // 12345 = lunes a viernes
+    /** Inicio y fin de cada jornada (mañana y tarde), en minutos desde las 00:00. */
+    private static final List<String> CLAVES_INICIO = List.of("JORNADA_INICIO", "JORNADA_INICIO_2");
+    private static final List<String> CLAVES_FIN = List.of("JORNADA_FIN", "JORNADA_FIN_2");
     private static final long MAX_HORAS = 24L * 90; // 90 días
 
     /** Sedes con las que arranca el catálogo (las que ya usaba la encuesta de satisfacción). */
@@ -53,13 +63,20 @@ public class ConfiguracionService {
     private final SedeRepository sedeRepository;
     private final ReintegroRepository reintegroRepository;
     private final EncuestaSatisfaccionRepository encuestaRepository;
+    private final co.clinicalhouse.pqrsf.repository.ModalFormularioRepository modalRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private co.clinicalhouse.pqrsf.repository.SalidaRepository salidaRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private co.clinicalhouse.pqrsf.repository.TutelaRepository tutelaRepository;
 
     public ConfiguracionService(ConfigSlaRepository slaRepository, AreaRepository areaRepository,
                                 CargoRepository cargoRepository, UsuarioRepository usuarioRepository,
                                 PqrsfRepository pqrsfRepository, AuditoriaService auditoriaService,
                                 co.clinicalhouse.pqrsf.security.PermisoService permisoService,
                                 SedeRepository sedeRepository, ReintegroRepository reintegroRepository,
-                                EncuestaSatisfaccionRepository encuestaRepository) {
+                                EncuestaSatisfaccionRepository encuestaRepository,
+                                co.clinicalhouse.pqrsf.repository.ModalFormularioRepository modalRepository) {
+        this.modalRepository = modalRepository;
         this.permisoService = permisoService;
         this.sedeRepository = sedeRepository;
         this.reintegroRepository = reintegroRepository;
@@ -94,7 +111,19 @@ public class ConfiguracionService {
             // Primera vez con sedes: nadie pierde lo que veía hasta que el Super Admin asigne sedes y ajuste permisos
             permisoService.otorgarATodosLosRoles(co.clinicalhouse.pqrsf.security.Permiso.VER_TODAS_SEDES);
         }
+        vincularAreasASedes();
         aplicarSla();
+    }
+
+    /**
+     * Primera vez con áreas por sede (ninguna área tiene sedes): cada área queda en todas las sedes, para que
+     * todo siga funcionando igual hasta que el Super Admin deje cada área solo en las sedes que le corresponden.
+     */
+    private void vincularAreasASedes() {
+        List<Area> areas = areaRepository.findAll();
+        List<String> todas = sedeRepository.findAllByOrderByNombreAsc().stream().map(Sede::getNombre).toList();
+        if (todas.isEmpty() || areas.stream().anyMatch(a -> !a.getSedes().isEmpty())) return;
+        areas.forEach(a -> { a.setSedes(todas); areaRepository.save(a); });
     }
 
     // =====================================================================
@@ -103,6 +132,10 @@ public class ConfiguracionService {
 
     private void aplicarSla() {
         Map<NivelRiesgo, Long> plazos = new EnumMap<>(NivelRiesgo.class);
+        Set<NivelRiesgo> laborales = EnumSet.noneOf(NivelRiesgo.class);
+        for (NivelRiesgo n : NivelRiesgo.values()) {
+            if (Long.valueOf(1).equals(valorGuardado(n.name() + SUFIJO_LABORAL))) laborales.add(n);
+        }
         Double umbral = null;
         for (ConfigSla c : slaRepository.findAll()) {
             if (CLAVE_UMBRAL.equals(c.getClave())) {
@@ -111,11 +144,34 @@ public class ConfiguracionService {
                 try {
                     plazos.put(NivelRiesgo.valueOf(c.getClave()), c.getValor());
                 } catch (IllegalArgumentException ignorado) {
-                    // clave desconocida
+                    // no es un plazo (horas laborales o jornada)
                 }
             }
         }
-        SlaPolicy.configurar(plazos, umbral);
+        SlaPolicy.configurar(plazos, umbral, laborales, jornadaGuardada());
+    }
+
+    private Jornada jornadaGuardada() {
+        Long dias = valorGuardado(CLAVE_DIAS);
+        List<Jornada.Tramo> tramos = new ArrayList<>();
+        for (int i = 0; i < CLAVES_INICIO.size(); i++) {
+            Long inicio = valorGuardado(CLAVES_INICIO.get(i)), fin = valorGuardado(CLAVES_FIN.get(i));
+            if (inicio != null && fin != null) {
+                tramos.add(new Jornada.Tramo(LocalTime.ofSecondOfDay(inicio * 60), LocalTime.ofSecondOfDay(fin * 60)));
+            }
+        }
+        return dias == null || tramos.isEmpty() ? Jornada.PREDETERMINADA : new Jornada(Jornada.diasDe(String.valueOf(dias)), tramos);
+    }
+
+    /**
+     * Las PQRSF que aún no tienen guardadas sus reglas (radicadas antes de esta función) quedan con las que rigen en este
+     * momento, para que el cambio que se va a guardar no las altere.
+     */
+    private void fijarReglasDeLasExistentes() {
+        for (String tipo : pqrsfRepository.findTiposSinReglas()) {
+            SlaPolicy.Reglas r = SlaPolicy.vigentes(SlaPolicy.riesgoPara(tipo));
+            pqrsfRepository.fijarReglas(tipo, r.plazoHoras(), r.umbral(), r.jornada() == null ? null : r.jornada().codigo());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -127,6 +183,7 @@ public class ConfiguracionService {
             m.put("etiqueta", n.getEtiqueta());
             m.put("plazoHoras", n.getPlazoHoras());
             m.put("plazoPredeterminadoHoras", n.getPlazoPredeterminadoHoras());
+            m.put("laborales", SlaPolicy.esLaboral(n));
             niveles.add(m);
         }
         ConfigSla ultima = slaRepository.findAll().stream()
@@ -136,13 +193,19 @@ public class ConfiguracionService {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("niveles", niveles);
         r.put("umbralAlertaPorcentaje", Math.round(SlaPolicy.getUmbralAlerta() * 100));
+        Jornada j = SlaPolicy.getJornada();
+        r.put("jornada", Map.of("dias", j.dias().stream().map(DayOfWeek::getValue).sorted().toList(),
+                "tramos", j.tramos().stream().map(t -> Map.of("inicio", t.inicio().toString(), "fin", t.fin().toString())).toList()));
         r.put("actualizadoPor", ultima != null ? ultima.getActualizadoPor() : null);
         r.put("actualizadoEl", ultima != null ? ultima.getActualizadoEl() : null);
         return r;
     }
 
+    /** Los cambios solo aplican a las PQRSF que se radiquen después. {@code laborales} y {@code jornada} null = no se cambian. */
     @Transactional
-    public Map<String, Object> guardarSla(Map<String, Long> plazosHoras, Long umbralPorcentaje, String usuario, String ip) {
+    public Map<String, Object> guardarSla(Map<String, Long> plazosHoras, Long umbralPorcentaje, Map<String, Boolean> laborales,
+                                          Jornada jornada, String usuario, String ip) {
+        fijarReglasDeLasExistentes();
         CambiosAuditoria detalle = new CambiosAuditoria();
         for (NivelRiesgo n : NivelRiesgo.values()) {
             Long horas = plazosHoras == null ? null : plazosHoras.get(n.name());
@@ -161,10 +224,32 @@ public class ConfiguracionService {
             detalle.cambio("Umbral de alerta (%)", valorGuardado(CLAVE_UMBRAL), umbralPorcentaje);
             guardarClave(CLAVE_UMBRAL, umbralPorcentaje, usuario);
         }
+        for (NivelRiesgo n : NivelRiesgo.values()) {
+            Boolean laboral = laborales == null ? null : laborales.get(n.name());
+            if (laboral == null) continue;
+            detalle.cambio(n.getEtiqueta() + " (tipo de horas)", SlaPolicy.esLaboral(n) ? "Laborales" : "Corridas", laboral ? "Laborales" : "Corridas");
+            guardarClave(n.name() + SUFIJO_LABORAL, laboral ? 1L : 0L, usuario);
+        }
+        if (jornada != null) {
+            detalle.cambio("Horario laboral", describir(SlaPolicy.getJornada()), describir(jornada));
+            guardarClave(CLAVE_DIAS, Long.valueOf(jornada.numerosDias()), usuario);
+            for (int i = 0; i < jornada.tramos().size(); i++) {
+                guardarClave(CLAVES_INICIO.get(i), jornada.tramos().get(i).inicio().toSecondOfDay() / 60L, usuario);
+                guardarClave(CLAVES_FIN.get(i), jornada.tramos().get(i).fin().toSecondOfDay() / 60L, usuario);
+            }
+        }
 
         aplicarSla();
         auditoriaService.registrar("SISTEMA", "SLA", "CONFIGURACION_TIEMPOS", usuario, ip, null, detalle.json());
         return obtenerSla();
+    }
+
+    /** «lunes, martes · 08:00 a 12:00 y 14:00 a 18:00» (auditoría). */
+    private static String describir(Jornada j) {
+        return j.dias().stream().sorted()
+                .map(d -> d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.of("es", "CO")))
+                .collect(java.util.stream.Collectors.joining(", ")) + " · "
+                + j.tramos().stream().map(t -> t.inicio() + " a " + t.fin()).collect(java.util.stream.Collectors.joining(" y "));
     }
 
     /** Valor configurado antes del cambio (null si nunca se había configurado). */
@@ -189,8 +274,16 @@ public class ConfiguracionService {
         return areaRepository.findAllByOrderByNombreAsc();
     }
 
+    /** Activa o desactiva sin cambiar lo demás. */
     @Transactional
-    public Area guardarArea(Long id, String nombre, String descripcion, Boolean activo, String usuario, String ip) {
+    public Area cambiarEstadoArea(Long id, boolean activo, String usuario, String ip) {
+        Area x = areaRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Área no encontrada."));
+        return guardarArea(id, x.getNombre(), x.getDescripcion(), activo, null, null, usuario, ip);
+    }
+
+    @Transactional
+    public Area guardarArea(Long id, String nombre, String descripcion, Boolean activo, List<String> sedes,
+                            List<Long> jefes, String usuario, String ip) {
         String limpio = validarNombre(nombre, "área");
         areaRepository.findByNombreIgnoreCase(limpio)
                 .filter(a -> !a.getId().equals(id))
@@ -201,6 +294,13 @@ public class ConfiguracionService {
         String anterior = area.getNombre();
         String antesDescripcion = area.getDescripcion();
         Boolean antesActivo = id == null ? null : area.getActivo();
+        String antesSedes = String.join(", ", area.getSedes());
+        if (sedes != null) area.setSedes(sedesDeArea(area, sedes)); // null = no se cambian
+        if (area.getSedes().isEmpty()) {
+            throw new IllegalArgumentException("Elija al menos una sede para el área.");
+        }
+        String antesJefes = nombresDe(area.getJefes());
+        if (jefes != null) area.setJefes(jefesDeArea(area, jefes)); // null = no se cambian
         area.setNombre(limpio);
         area.setDescripcion(descripcion != null && !descripcion.isBlank() ? descripcion.trim() : null);
         if (activo != null) area.setActivo(activo);
@@ -219,9 +319,44 @@ public class ConfiguracionService {
                         .dato("area", limpio)
                         .cambio("Nombre", anterior, limpio)
                         .cambio("Descripción", antesDescripcion, guardada.getDescripcion())
+                        .cambio("Sedes", antesSedes, String.join(", ", guardada.getSedes()))
+                        .cambio("Jefes del área", antesJefes, nombresDe(guardada.getJefes()))
                         .cambio("Estado", estado(antesActivo), estado(guardada.getActivo()))
                         .json());
         return guardada;
+    }
+
+    /** Valida las sedes de un área: existentes y activas (las que ya tenía se conservan aunque estén inactivas). */
+    private List<String> sedesDeArea(Area area, List<String> sedes) {
+        return sedes.stream().filter(x -> x != null && !x.isBlank())
+                .map(x -> area.getSedes().stream().filter(x.trim()::equalsIgnoreCase).findFirst()
+                        .orElseGet(() -> validarSede(x)))
+                .distinct().toList();
+    }
+
+    /** Valida los jefes de un área: usuarios existentes y activos (los que ya tenía se conservan aunque estén inactivos). */
+    private List<Long> jefesDeArea(Area area, List<Long> jefes) {
+        List<Long> ids = jefes.stream().filter(Objects::nonNull).distinct().toList();
+        for (Long id : ids) {
+            boolean valido = area.getJefes().contains(id) || usuarioRepository.findById(id)
+                    .filter(u -> Boolean.TRUE.equals(u.getActivo())).isPresent();
+            if (!valido) throw new IllegalArgumentException("El jefe del área debe ser un usuario activo.");
+        }
+        return ids;
+    }
+
+    private String nombresDe(java.util.Collection<Long> idsUsuarios) {
+        return usuarioRepository.findAllById(idsUsuarios).stream().map(Usuario::getNombre).sorted()
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** Al eliminar un usuario deja de ser jefe de sus áreas. */
+    @Transactional
+    public void quitarJefe(Long usuarioId) {
+        areaRepository.findAll().stream().filter(a -> a.getJefes().contains(usuarioId)).forEach(a -> {
+            a.getJefes().remove(usuarioId);
+            areaRepository.save(a);
+        });
     }
 
     @Transactional
@@ -254,6 +389,13 @@ public class ConfiguracionService {
                 .filter(x -> Boolean.TRUE.equals(x.getActivo())).map(Sede::getNombre).toList();
     }
 
+    /** Activa o desactiva sin cambiar lo demás. */
+    @Transactional
+    public Sede cambiarEstadoSede(Long id, boolean activo, String usuario, String ip) {
+        Sede x = sedeRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Sede no encontrada."));
+        return guardarSede(id, x.getNombre(), x.getDescripcion(), activo, usuario, ip);
+    }
+
     @Transactional
     public Sede guardarSede(Long id, String nombre, String descripcion, Boolean activo, String usuario, String ip) {
         String limpio = validarNombre(nombre, "sede");
@@ -279,9 +421,17 @@ public class ConfiguracionService {
                         u.setSedes(u.getSedes().stream().map(x -> x.equalsIgnoreCase(anterior) ? limpio : x).toList());
                         usuarioRepository.save(u);
                     });
+            areaRepository.findAll().stream().filter(a -> a.estaEn(anterior)).forEach(a -> {
+                a.setSedes(a.getSedes().stream().map(x -> x.equalsIgnoreCase(anterior) ? limpio : x).toList());
+                areaRepository.save(a);
+            });
+            areaRepository.flush();
             pqrsfRepository.renombrarSede(anterior, limpio);
             reintegroRepository.renombrarSede(anterior, limpio);
             encuestaRepository.renombrarSede(anterior, limpio);
+            modalRepository.renombrarSede(anterior, limpio);
+            salidaRepository.renombrarSede(anterior, limpio);
+            tutelaRepository.renombrarSede(anterior, limpio);
         }
 
         auditoriaService.registrar("SISTEMA", "SEDE-" + guardada.getId(), id == null ? "CREACION_SEDE" : "EDICION_SEDE",
@@ -300,14 +450,40 @@ public class ConfiguracionService {
         String n = sede.getNombre();
         long enUsuarios = usuarioRepository.findAll().stream().filter(u -> u.getSedes().stream().anyMatch(n::equalsIgnoreCase)).count();
         long enSolicitudes = pqrsfRepository.countBySedeIgnoreCase(n) + reintegroRepository.countBySedeIgnoreCase(n)
-                + encuestaRepository.countBySedeIgnoreCase(n);
+                + encuestaRepository.countBySedeIgnoreCase(n) + salidaRepository.countBySedeIgnoreCase(n)
+                + tutelaRepository.countBySedeIgnoreCase(n);
         if (enUsuarios > 0 || enSolicitudes > 0) {
             throw new IllegalArgumentException("La sede «" + n + "» está en uso (" + enUsuarios + " usuario(s), "
                     + enSolicitudes + " solicitud(es) o encuesta(s)). Desactívela en lugar de eliminarla.");
         }
+        long enModales = modalRepository.countBySedeIgnoreCase(n);
+        if (enModales > 0) {
+            throw new IllegalArgumentException("La sede «" + n + "» tiene " + enModales + " modal(es). Elimínelos o páselos a otra sede primero.");
+        }
+        List<Area> suyas = areaRepository.findAll().stream().filter(a -> a.estaEn(n)).toList();
+        List<String> soloAqui = suyas.stream().filter(a -> a.getSedes().size() == 1).map(Area::getNombre).toList();
+        if (!soloAqui.isEmpty()) {
+            throw new IllegalArgumentException("La sede «" + n + "» es la única de estas áreas: " + String.join(", ", soloAqui)
+                    + ". Asígneles otra sede o elimínelas primero.");
+        }
+        suyas.forEach(a -> {
+            a.setSedes(a.getSedes().stream().filter(x -> !x.equalsIgnoreCase(n)).toList());
+            areaRepository.save(a);
+        });
         sedeRepository.delete(sede);
         auditoriaService.registrar("SISTEMA", "SEDE-" + id, "ELIMINACION_SEDE", usuario, ip, null,
                 new CambiosAuditoria().dato("sede", n).json());
+    }
+
+    /** Sedes de un área (vacío si no existe: el guardado responde que no se encontró). */
+    @Transactional(readOnly = true)
+    public List<String> sedesDeArea(Long id) {
+        return areaRepository.findById(id).map(a -> List.copyOf(a.getSedes())).orElse(List.of());
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> nombreDeSede(Long id) {
+        return sedeRepository.findById(id).map(x -> List.of(x.getNombre())).orElse(List.of());
     }
 
     /** Verifica que la sede exista y esté activa; vacío → null («Sin sede»). */
@@ -334,6 +510,13 @@ public class ConfiguracionService {
     @Transactional(readOnly = true)
     public List<Cargo> listarCargos() {
         return cargoRepository.findAllByOrderByNombreAsc();
+    }
+
+    /** Activa o desactiva sin cambiar lo demás. */
+    @Transactional
+    public Cargo cambiarEstadoCargo(Long id, boolean activo, String usuario, String ip) {
+        Cargo x = cargoRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Cargo no encontrado."));
+        return guardarCargo(id, x.getNombre(), x.getDescripcion(), activo, usuario, ip);
     }
 
     @Transactional
@@ -393,6 +576,26 @@ public class ConfiguracionService {
                 .filter(a -> Boolean.TRUE.equals(a.getActivo()))
                 .map(Area::getNombre)
                 .orElseThrow(() -> new IllegalArgumentException("El área «" + area + "» no existe o está inactiva."));
+    }
+
+    /** Como {@link #validarArea}, y además el área debe existir en alguna de las sedes (sin sedes = no se restringe). */
+    @Transactional(readOnly = true)
+    public String validarAreaEnSedes(String area, List<String> sedes) {
+        String nombre = validarArea(area);
+        List<String> donde = sedes == null ? List.of() : sedes.stream().filter(x -> x != null && !x.isBlank()).toList();
+        if (nombre == null || donde.isEmpty()) return nombre;
+        if (!areaEnSedes(nombre, donde)) {
+            throw new IllegalArgumentException("El área «" + nombre + "» no pertenece a "
+                    + (donde.size() == 1 ? "la sede «" + donde.get(0) + "»." : "las sedes elegidas."));
+        }
+        return nombre;
+    }
+
+    /** ¿El área (activa o no) existe en alguna de las sedes? */
+    @Transactional(readOnly = true)
+    public boolean areaEnSedes(String area, List<String> sedes) {
+        return areaRepository.findByNombreIgnoreCase(area.trim())
+                .map(a -> sedes.stream().anyMatch(a::estaEn)).orElse(false);
     }
 
     /** Verifica que el valor exista en el catálogo de cargos (activo). */

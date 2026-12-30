@@ -50,6 +50,9 @@ class VistaPreviaCorreosTest {
 
         escribir(new File(dir, "1-correo-paciente.html"), EmailTemplates.reciboCiudadano(p, url).replace(cid, logo.toUri().toString()));
         escribir(new File(dir, "2-correo-jefe.html"), EmailTemplates.notificacionJefe(p, url).replace(cid, logo.toUri().toString()));
+        escribir(new File(dir, "3-asignacion.html"), EmailTemplates.asignacion(p, "Ana Encargada", "Jefe SIAU", url));
+        escribir(new File(dir, "4-cancelada.html"), EmailTemplates.solicitudCancelada("Apreciada Marta:\n\nSu solicitud no cumple con los requisitos.", url, Firma.INSTITUCIONAL)
+                .replace(cid, logo.toUri().toString()));
         assertTrue(new File(dir, "2-correo-jefe.html").length() > 0);
     }
 

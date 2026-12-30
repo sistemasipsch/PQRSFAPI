@@ -10,8 +10,18 @@ import org.springframework.stereotype.Repository;
 public interface EncuestaSatisfaccionRepository
         extends JpaRepository<EncuestaSatisfaccion, Long>, JpaSpecificationExecutor<EncuestaSatisfaccion> {
 
-    /** Encuestas recibidas después de la última que vio el usuario (indicador de nuevas). */
-    long countByIdGreaterThan(Long id);
+    boolean existsByConsecutivo(String consecutivo);
+
+    /** Mayor consecutivo con el prefijo dado (p. ej. "CH-SAT-2027-"); vacío si aún no hay ninguno ese año. */
+    @Query(value = "SELECT consecutivo FROM encuestas_satisfaccion WHERE UPPER(consecutivo) LIKE CONCAT(:prefijo, '%') " +
+            "ORDER BY LENGTH(consecutivo) DESC, consecutivo DESC LIMIT 1", nativeQuery = true)
+    java.util.Optional<String> findMayorConsecutivo(@org.springframework.data.repository.query.Param("prefijo") String prefijo);
+
+    /** Las que se registraron cuando todavía no llevaban número, en el orden en que llegaron. */
+    java.util.List<EncuestaSatisfaccion> findByConsecutivoIsNullOrderByFechaRegistroAscIdAsc();
+
+    /** Recibidas desde la fecha, de la más reciente a la más antigua (campanilla). */
+    java.util.List<EncuestaSatisfaccion> findByFechaRegistroGreaterThanEqualOrderByFechaRegistroDesc(java.time.LocalDateTime desde);
 
     @Query("select coalesce(max(e.id), 0) from EncuestaSatisfaccion e")
     Long ultimoId();
