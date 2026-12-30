@@ -25,6 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /** El aviso al SIAU lleva los mismos archivos que se adjuntaron en el formulario. */
@@ -124,11 +126,72 @@ class ArchivosEnCorreoTest {
     }
 
     @Test
+    void elReenvioLlevaLosDocumentosYDiceCualesFaltaron() throws Exception {
+        Reintegro r = reintegro();
+        con(r, "CEDULA", "cedula.pdf", 2000);
+        con(r, "SOPORTE_PAGO", "soporte.pdf", 2000);
+        con(r, ReintegroAdjunto.RESPUESTA, "comprobante.pdf", 2000);
+        Files.delete(carpeta.resolve("soporte.pdf"));
+
+        var e = correo.reenviarAvisoReintegro(r);
+        assertThat(e.destino()).isEqualTo("jefe@prueba.co");
+        assertThat(e.enviados()).isEqualTo(1);
+        assertThat(e.faltantes()).containsExactly("soporte.pdf");
+        MimeMessage m = enviados(1).get(0);
+        assertThat(m.getAllRecipients()).hasSize(1);
+        assertThat(m.getAllRecipients()[0].toString()).isEqualTo("jefe@prueba.co");
+        assertThat(m.getSubject()).contains("Reenvío").contains("REI-1");
+        assertThat(archivos(m)).containsExactly("cedula.pdf");
+    }
+
+    @Test
+    void elReenvioAvisaSiNoPudoSalir() throws Exception {
+        Reintegro perdido = reintegro();
+        con(perdido, "RUT", "rut.pdf", 2000);
+        Files.delete(carpeta.resolve("rut.pdf"));
+        assertThatThrownBy(() -> correo.reenviarAvisoReintegro(perdido)).isInstanceOf(IllegalArgumentException.class);
+        verify(servidor, never()).send(any(MimeMessage.class));
+
+        Reintegro r = reintegro();
+        con(r, "CEDULA", "cedula.pdf", 2000);
+        doThrow(new org.springframework.mail.MailSendException("connection failed")).when(servidor).send(any(MimeMessage.class));
+        assertThatThrownBy(() -> correo.reenviarAvisoReintegro(r)).isInstanceOf(IllegalStateException.class);
+        ReflectionTestUtils.setField(correo, "mailEnabled", false);
+        assertThatThrownBy(() -> correo.reenviarAvisoReintegro(r)).hasMessageContaining("desactivado");
+    }
+
+    @Test
     void elSolicitanteNoRecibeLosDocumentosDeVuelta() throws Exception {
         Reintegro r = reintegro();
         con(r, "CEDULA", "cedula.pdf", 2000);
         correo.enviarReciboReintegro(r);
         assertThat(archivos(enviados(1).get(0))).isEmpty();
+    }
+
+    /** El reenvío es el mismo correo: igual contenido y asunto, con «Reenvío» delante. */
+    @Test
+    void laPqrsfSeReenviaCompletaTengaONoArchivos() throws Exception {
+        Pqrsf p = new Pqrsf();
+        p.setConsecutivo("PQRSF-1");
+        p.setTipoSolicitud("(Q) Queja");
+        p.setFechaRecepcion(LocalDate.of(2026, 3, 10));
+        p.setFechaRadicacion(LocalDateTime.of(2026, 3, 10, 9, 0));
+        p.setDescripcion("Prueba");
+        assertThat(correo.reenviarAvisoPqrsf(p).enviados()).isZero();
+        for (String n : List.of("queja.pdf", "respuesta.pdf")) {
+            PqrsfAdjunto a = new PqrsfAdjunto();
+            a.setNombreOriginal(n);
+            a.setRutaAlmacenamiento(archivo(n, 2000));
+            a.setTamanoBytes(2000L);
+            a.setEnRespuesta(n.startsWith("respuesta"));
+            p.addAdjunto(a);
+        }
+        assertThat(correo.reenviarAvisoPqrsf(p).enviados()).isEqualTo(1);
+        correo.enviarNotificacionTrazaJefeSiau(p);
+        List<MimeMessage> l = enviados(3);
+        assertThat(archivos(l.get(0))).isEmpty();
+        assertThat(archivos(l.get(1))).containsExactly("queja.pdf");
+        assertThat(l.get(1).getSubject()).isEqualTo("Reenvío: " + l.get(2).getSubject());
     }
 
     @Test

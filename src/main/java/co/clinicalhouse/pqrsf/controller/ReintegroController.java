@@ -188,6 +188,14 @@ public class ReintegroController {
                 auth.getName(), IpOrigen.de(request), request.getHeader("User-Agent")), auth));
     }
 
+    /** Reenviar al correo del SIAU el aviso con los documentos: lo puede hacer quien ya puede descargarlos. */
+    @PostMapping("/{id}/reenvio-aviso")
+    public ResponseEntity<Map<String, String>> reenviarAviso(@PathVariable Long id, Authentication auth, HttpServletRequest request) {
+        permisos.exigir(auth, Permiso.DESCARGAR_ADJUNTOS_REINTEGROS);
+        sedes.exigir(auth, Permiso.DESCARGAR_ADJUNTOS_REINTEGROS, service.sedeDe(id));
+        return ResponseEntity.ok(Map.of("message", service.reenviarAviso(id, auth.getName(), IpOrigen.de(request), request.getHeader("User-Agent"))));
+    }
+
     /** Asignar (o quitar) la sede del reintegro; solo a una sede que el usuario ve. */
     @PutMapping("/{id}/sede")
     public ResponseEntity<ReintegroResponseDTO> asignarSede(

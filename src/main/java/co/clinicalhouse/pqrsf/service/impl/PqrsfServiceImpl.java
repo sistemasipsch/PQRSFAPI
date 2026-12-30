@@ -890,6 +890,20 @@ public class PqrsfServiceImpl implements PqrsfService {
     }
 
     @Override
+    @Transactional
+    public String reenviarAviso(Long id, String usuario, String ipOrigen, String userAgent) {
+        Pqrsf pqrsf = pqrsfRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("PQRSF no encontrada con ID: " + id));
+        co.clinicalhouse.pqrsf.service.EmailService.Reenvio e = emailService.reenviarAvisoPqrsf(pqrsf);
+        TrazaPqrsf traza = new TrazaPqrsf(pqrsf, pqrsf.getEstado(), pqrsf.getEstado(), e.descripcion(), usuario);
+        trazaRepository.save(traza);
+        pqrsf.addTraza(traza);
+        auditoriaService.registrar("PQRSF", pqrsf.getConsecutivo(), "REENVIO_AVISO", usuario, ipOrigen, userAgent,
+                new co.clinicalhouse.pqrsf.service.CambiosAuditoria().dato("destino", e.destino()).dato("documentos", e.enviados()).json());
+        return e.descripcion();
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public String sedeDe(Long id) {
         // Ojo: no usar map(getSede): con sede null el Optional queda vacío y parecería «no encontrada»

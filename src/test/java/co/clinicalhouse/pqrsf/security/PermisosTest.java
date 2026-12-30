@@ -124,6 +124,11 @@ class PermisosTest {
         }
         for (String r : List.of("aceptar", "devolver", "releer")) assertThat(estado(nada, MockMvcRequestBuilders.post("/api/correos/1/" + r))).as(r).isEqualTo(403);
         assertThat(estado(nada, json(MockMvcRequestBuilders.post("/api/correos/1/rechazar"), "{}"))).isEqualTo(403);
+        for (String m : List.of("pqrsf", "reintegros")) assertThat(estado(nada, MockMvcRequestBuilders.post("/api/" + m + "/1/reenvio-aviso"))).as(m).isEqualTo(403);
+        assertThat(estado(rol("Ve adjuntos", Permiso.LISTAR_PQRSF, Permiso.DETALLE_PQRSF, Permiso.ADJUNTOS_PQRSF),
+                MockMvcRequestBuilders.post("/api/pqrsf/1/reenvio-aviso"))).isEqualTo(403);
+        assertThat(estado(rol("Ve documentos", Permiso.LISTAR_REINTEGROS, Permiso.DETALLE_REINTEGROS, Permiso.ADJUNTOS_REINTEGROS),
+                MockMvcRequestBuilders.post("/api/reintegros/1/reenvio-aviso"))).isEqualTo(403);
     }
 
     /** Un coordinador de sede solo hace en Usuarios las acciones que tiene. */

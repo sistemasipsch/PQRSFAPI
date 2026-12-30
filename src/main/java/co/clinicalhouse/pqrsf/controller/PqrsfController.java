@@ -255,6 +255,16 @@ public class PqrsfController {
     }
 
     /**
+     * Reenviar a la jefe del SIAU el correo completo, con los adjuntos: lo puede hacer quien ya puede descargarlos.
+     */
+    @PostMapping("/{id}/reenvio-aviso")
+    public ResponseEntity<Map<String, String>> reenviarAviso(@PathVariable Long id, Authentication auth, HttpServletRequest request) {
+        permisos.exigir(auth, Permiso.DESCARGAR_ADJUNTOS_PQRSF);
+        sedes.exigir(auth, Permiso.DESCARGAR_ADJUNTOS_PQRSF, pqrsfService.sedeDe(id));
+        return ResponseEntity.ok(Map.of("message", pqrsfService.reenviarAviso(id, auth.getName(), IpOrigen.de(request), request.getHeader("User-Agent"))));
+    }
+
+    /**
      * Enviar respuesta oficial al ciudadano por correo desde el panel (Jefe SIAU).
      */
     @PostMapping(value = "/{id}/respuesta", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

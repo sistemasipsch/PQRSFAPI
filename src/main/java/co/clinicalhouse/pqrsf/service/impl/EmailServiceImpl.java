@@ -86,15 +86,8 @@ public class EmailServiceImpl implements EmailService {
     @Override
     @Async
     public void enviarNotificacionTrazaJefeSiau(Pqrsf pqrsf) {
-        SlaPolicy.Evaluacion sla = SlaPolicy.evaluar(pqrsf);
-        String tipo = pqrsf.getTipoSolicitud() == null ? "PQRSF" : pqrsf.getTipoSolicitud().replaceFirst("^\\([A-Z]\\)\\s*", "");
-        // Asunto escaneable desde la bandeja: tipo, radicado y riesgo
-        String asunto = "[SIAU] " + (sla.riesgo() == SlaPolicy.NivelRiesgo.VITAL ? "URGENTE · " : "")
-                + (tipo.toLowerCase().startsWith("reclamo") ? "Nuevo " : "Nueva ") + tipo + " " + pqrsf.getConsecutivo()
-                + " · " + sla.riesgo().getEtiqueta();
-
         List<PqrsfAdjunto> archivos = pqrsf.getAdjuntos() == null ? List.of() : pqrsf.getAdjuntos();
-        avisarConArchivos(pqrsf.getConsecutivo(), asunto, EmailTemplates.notificacionJefe(pqrsf, urlPublica),
+        avisarConArchivos(pqrsf.getConsecutivo(), asuntoJefe(pqrsf), EmailTemplates.notificacionJefe(pqrsf, urlPublica),
                 archivos.stream().map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
     }
 
@@ -104,6 +97,23 @@ public class EmailServiceImpl implements EmailService {
 
     /** Aviso al SIAU con los archivos de la solicitud. Si no caben en un correo, los demás van en otros, para que lleguen todos. */
     private void avisarConArchivos(String consecutivo, String asunto, String html, List<Adjunto> archivos) {
+        List<List<Adjunto>> correos = repartir(consecutivo, archivos);
+        enviarSilencioso(siauChiefEmail, asunto, html, correos.get(0));
+        for (int i = 1; i < correos.size(); i++) {
+            enviarSilencioso(siauChiefEmail, asuntoDeMas(asunto, i, correos.size()), masArchivos(consecutivo, correos.get(i)), correos.get(i));
+        }
+    }
+
+    private static String asuntoDeMas(String asunto, int i, int total) {
+        return asunto + " · archivos (correo " + (i + 1) + " de " + total + ")";
+    }
+
+    private String masArchivos(String consecutivo, List<Adjunto> archivos) {
+        return EmailTemplates.masArchivos(consecutivo, archivos.stream().map(Adjunto::nombre).toList(), urlPublica);
+    }
+
+    /** Los archivos que se pueden enviar, repartidos en los correos que hagan falta (siempre hay al menos uno, aunque vaya vacío). */
+    private static List<List<Adjunto>> repartir(String consecutivo, List<Adjunto> archivos) {
         List<List<Adjunto>> correos = new ArrayList<>(List.of(new ArrayList<>()));
         long total = 0;
         for (Adjunto a : archivos) {
@@ -120,11 +130,7 @@ public class EmailServiceImpl implements EmailService {
             correos.get(correos.size() - 1).add(a);
             total += peso;
         }
-        enviarSilencioso(siauChiefEmail, asunto, html, correos.get(0));
-        for (int i = 1; i < correos.size(); i++) {
-            enviarSilencioso(siauChiefEmail, asunto + " · archivos (correo " + (i + 1) + " de " + correos.size() + ")",
-                    EmailTemplates.masArchivos(consecutivo, correos.get(i).stream().map(Adjunto::nombre).toList(), urlPublica), correos.get(i));
-        }
+        return correos;
     }
 
     @Override
@@ -148,9 +154,58 @@ public class EmailServiceImpl implements EmailService {
     @Override
     @Async
     public void enviarNotificacionReintegroJefeSiau(Reintegro r) {
-        String asunto = "[SIAU] Nueva solicitud de reintegro " + r.getConsecutivo();
-        avisarConArchivos(r.getConsecutivo(), asunto, EmailTemplates.notificacionJefeReintegro(r, urlPublica),
+        avisarConArchivos(r.getConsecutivo(), asuntoJefe(r), EmailTemplates.notificacionJefeReintegro(r, urlPublica),
                 r.getAdjuntos().stream().map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
+    }
+
+    @Override
+    public Reenvio reenviarAvisoReintegro(Reintegro r) {
+        // Solo los documentos de la solicitud, como en el correo original: los de la respuesta son del solicitante
+        return reenviar(r.getConsecutivo(), asuntoJefe(r), EmailTemplates.notificacionJefeReintegro(r, urlPublica), r.getAdjuntos().stream()
+                .filter(a -> !co.clinicalhouse.pqrsf.model.ReintegroAdjunto.RESPUESTA.equals(a.getTipoDocumento()))
+                .map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
+    }
+
+    @Override
+    public Reenvio reenviarAvisoPqrsf(Pqrsf p) {
+        List<PqrsfAdjunto> archivos = p.getAdjuntos() == null ? List.of() : p.getAdjuntos();
+        return reenviar(p.getConsecutivo(), asuntoJefe(p), EmailTemplates.notificacionJefe(p, urlPublica), archivos.stream()
+                .filter(a -> !a.isEnRespuesta()).map(a -> adjunto(a.getNombreOriginal(), a.getRutaAlmacenamiento())).toList());
+    }
+
+    /** Envía otra vez el correo completo a la jefe del SIAU. Si tenía archivos y ninguno se puede enviar, no sale: llegaría incompleto. */
+    private Reenvio reenviar(String consecutivo, String asuntoOriginal, String html, List<Adjunto> archivos) {
+        if (!correoHabilitado()) throw new IllegalStateException("El envío de correos está desactivado en el sistema.");
+        List<List<Adjunto>> correos = repartir(consecutivo, archivos);
+        List<Adjunto> incluidos = correos.stream().flatMap(List::stream).toList();
+        if (incluidos.isEmpty() && !archivos.isEmpty()) {
+            throw new IllegalArgumentException("No se reenvió: los archivos de " + consecutivo + " no están en el servidor o pesan demasiado para el correo.");
+        }
+        String asunto = "Reenvío: " + asuntoOriginal;
+        try {
+            enviar(siauChiefEmail, asunto, html, correos.get(0), false, AVISO);
+            for (int i = 1; i < correos.size(); i++) {
+                enviar(siauChiefEmail, asuntoDeMas(asunto, i, correos.size()), masArchivos(consecutivo, correos.get(i)), correos.get(i), false, AVISO);
+            }
+        } catch (Exception e) {
+            log.error("No se pudo reenviar el aviso de {}: {}", consecutivo, e.getMessage());
+            throw new IllegalStateException(explicarError(e));
+        }
+        return new Reenvio(siauChiefEmail, incluidos.size(),
+                archivos.stream().filter(a -> !incluidos.contains(a)).map(Adjunto::nombre).toList());
+    }
+
+    private static String asuntoJefe(Reintegro r) {
+        return "[SIAU] Nueva solicitud de reintegro " + r.getConsecutivo();
+    }
+
+    /** Asunto escaneable desde la bandeja: tipo, radicado y riesgo. */
+    private static String asuntoJefe(Pqrsf pqrsf) {
+        SlaPolicy.Evaluacion sla = SlaPolicy.evaluar(pqrsf);
+        String tipo = pqrsf.getTipoSolicitud() == null ? "PQRSF" : pqrsf.getTipoSolicitud().replaceFirst("^\\([A-Z]\\)\\s*", "");
+        return "[SIAU] " + (sla.riesgo() == SlaPolicy.NivelRiesgo.VITAL ? "URGENTE · " : "")
+                + (tipo.toLowerCase().startsWith("reclamo") ? "Nuevo " : "Nueva ") + tipo + " " + pqrsf.getConsecutivo()
+                + " · " + sla.riesgo().getEtiqueta();
     }
 
     @Override

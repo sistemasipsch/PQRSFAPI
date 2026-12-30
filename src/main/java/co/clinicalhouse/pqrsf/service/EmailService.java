@@ -33,6 +33,21 @@ public interface EmailService {
     /** Aviso de nueva solicitud de reintegro al SIAU. */
     void enviarNotificacionReintegroJefeSiau(co.clinicalhouse.pqrsf.model.Reintegro reintegro);
 
+    /** Resultado de reenviar un aviso: a quién le llegó, cuántos archivos llevaba y cuáles no se pudieron incluir. */
+    record Reenvio(String destino, int enviados, java.util.List<String> faltantes) {
+        /** Para el funcionario y la trazabilidad. */
+        public String descripcion() {
+            return "Correo reenviado a " + destino + (enviados == 0 ? "." : " con " + enviados + (enviados == 1 ? " archivo." : " archivos."))
+                    + (faltantes.isEmpty() ? "" : " No se pudieron incluir: " + String.join(", ", faltantes) + ".");
+        }
+    }
+
+    /** Repite completo a la jefe del SIAU el correo de una PQRSF nueva, con sus adjuntos. Síncrono: si no sale, lanza el motivo. */
+    Reenvio reenviarAvisoPqrsf(Pqrsf pqrsf);
+
+    /** Igual que {@link #reenviarAvisoPqrsf}, para un reintegro. */
+    Reenvio reenviarAvisoReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro);
+
     void enviarCambioEstadoReintegro(co.clinicalhouse.pqrsf.model.Reintegro reintegro, String estadoAnterior,
                                      String nuevoEstado, String observacion);
 

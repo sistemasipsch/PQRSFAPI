@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -242,6 +243,24 @@ class SalidasTest {
             assertThat(r.asunto()).isEqualTo("Respuesta a su solicitud");
             assertThat(r.mensaje()).isEqualTo("Buenos días.\n\nQuedó resuelto.");
         });
+    }
+
+    @Test
+    void elReenvioDelAvisoQuedaEnLaTrazabilidadSoloSiSalio() {
+        Reintegro r = nuevoReintegro();
+        when(correo.reenviarAvisoReintegro(any())).thenThrow(new IllegalStateException("sin conexión"));
+        assertThatThrownBy(() -> reintegros.reenviarAviso(r.getId(), "ana@prueba.co", null, null)).hasMessage("sin conexión");
+        assertThat(reintegros.detalle(r.getId(), "ana@prueba.co", null).trazas()).noneMatch(t -> String.valueOf(t.observacion()).contains("reenviado"));
+
+        reset(correo);
+        when(correo.reenviarAvisoReintegro(any())).thenReturn(new EmailService.Reenvio("jefe@prueba.co", 3, List.of()));
+        assertThat(reintegros.reenviarAviso(r.getId(), "ana@prueba.co", null, null)).isEqualTo("Correo reenviado a jefe@prueba.co con 3 archivos.");
+        assertThat(reintegros.detalle(r.getId(), "ana@prueba.co", null).trazas()).anyMatch(t -> String.valueOf(t.observacion()).contains("reenviado a jefe@prueba.co"));
+
+        Long p = pqrsfs.save(nuevaPqrsf()).getId();
+        when(correo.reenviarAvisoPqrsf(any())).thenReturn(new EmailService.Reenvio("jefe@prueba.co", 1, List.of("foto.jpg")));
+        assertThat(pqrsf.reenviarAviso(p, "ana@prueba.co", null, null)).isEqualTo("Correo reenviado a jefe@prueba.co con 1 archivo. No se pudieron incluir: foto.jpg.");
+        assertThat(pqrsf.obtenerPorId(p, "ana@prueba.co", null).getTrazas()).anyMatch(t -> String.valueOf(t.getObservacion()).contains("reenviado a jefe@prueba.co"));
     }
 
     @Test

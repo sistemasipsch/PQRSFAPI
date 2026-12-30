@@ -56,6 +56,9 @@ public interface PqrsfService {
     /** Deja en la trazabilidad que el usuario descargó la solicitud. formato: PDF o EXCEL. */
     PqrsfResponseDTO registrarDescarga(Long id, String formato, String usuario, String ipOrigen, String userAgent);
 
+    /** Repite completo el correo a la jefe del SIAU, con los adjuntos, y lo deja en la trazabilidad. Devuelve el mensaje para el funcionario. */
+    String reenviarAviso(Long id, String usuario, String ipOrigen, String userAgent);
+
     /** Sede de la solicitud (para validar que el usuario la pueda ver). */
     String sedeDe(Long id);
 

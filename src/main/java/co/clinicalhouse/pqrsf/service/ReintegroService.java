@@ -367,6 +367,19 @@ public class ReintegroService {
         return ReintegroResponseDTO.de(r, true);
     }
 
+    /** Repite completo el correo a la jefe del SIAU, con los documentos de la solicitud, y lo deja en la trazabilidad. Devuelve el mensaje para el funcionario. */
+    @Transactional
+    public String reenviarAviso(Long id, String usuario, String ip, String userAgent) {
+        Reintegro r = buscar(id);
+        EmailService.Reenvio e = emailService.reenviarAvisoReintegro(r);
+        String nota = e.descripcion();
+        r.addTraza(new ReintegroTraza(r.getEstado(), r.getEstado(), nota, usuario));
+        repository.saveAndFlush(r);
+        auditoriaService.registrar("REINTEGRO", r.getConsecutivo(), "REENVIO_AVISO", usuario, ip, userAgent,
+                new CambiosAuditoria().dato("destino", e.destino()).dato("documentos", e.enviados()).json());
+        return nota;
+    }
+
     @Transactional
     public ReintegroResponseDTO cambiarEstado(Long id, String nuevoEstado, String observacion,
                                               String usuario, String ip, String userAgent) {
