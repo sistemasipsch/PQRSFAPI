@@ -225,6 +225,31 @@ class TutelasTest {
     }
 
     @Test
+    void laTutelaSeReconoceAunqueNoLaEnvieElJuzgado() throws Exception {
+        // Sin los datos completos espera, igual que una PQRSF
+        llega("marta@prueba.co", "Para jurídica", "Nos llegó una tutela del señor Pedro Gómez, por favor revisar.", Map.of(), Map.of());
+        assertThat(servicio.espera(false, null)).singleElement().satisfies(t -> {
+            assertThat(t.tipo()).isEqualTo("Acción de tutela");
+            assertThat(t.consecutivo()).isNull();
+            assertThat(t.notas().get(0)).contains("no la envía el juzgado", "marta@prueba.co");
+        });
+        // Con todos, se radica
+        llega("marta@prueba.co", "Tutela Ana Ruiz", "El Juzgado Quinto Civil Municipal de Cúcuta admitió la tutela.\nRadicado: 2026-00345\nAccionante: Ana Ruiz Mora\nTérmino: dos (2) días", Map.of(), Map.of());
+        assertThat(tutelas.findAll()).filteredOn(Tutela::radicada).singleElement().satisfies(t -> {
+            assertThat(t.getAccionante()).isEqualTo("Ana Ruiz Mora");
+            assertThat(t.getRadicadoExterno()).isEqualTo("2026-00345");
+            assertThat(t.getPlazo()).isEqualTo(2);
+        });
+        assertThat(esperaPqrsf.count()).isZero();
+
+        // Quien solo amenaza con ponerla tiene una PQRSF, y no de tipo tutela
+        llega("marta@prueba.co", "Hola", "No me han entregado los medicamentos. Si no responden voy a poner una tutela.", Map.of(), Map.of());
+        llega("marta@prueba.co", "Hola", "Voy a poner una tutela.", Map.of(), Map.of());
+        assertThat(tutelas.count()).isEqualTo(2);
+        assertThat(pqrsfPorCorreo.listar(false)).hasSize(2).extracting(s -> s.datos().get("tipoPeticion")).containsExactly("(R) Reclamo", "(P) Petición");
+    }
+
+    @Test
     void loDeUnEnteDeControlEsUnaPqrsf() throws Exception {
         String supersalud = "correointernosns@supersalud.gov.co";
         llega(supersalud, "Traslado de solicitud", "Radicado: 20269300401234\nPaciente: Ana Gómez\nCC 43111222\nDar respuesta en el término de tres (3) días hábiles.", Map.of(), Map.of());

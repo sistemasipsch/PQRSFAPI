@@ -22,6 +22,11 @@ ENV TZ=America/Bogota \
     UPLOAD_DIR=/app/uploads \
     LOG_FILE=/app/logs/backend.log
 
+# Tesseract lee las fotos y los documentos escaneados que llegan por correo (en Windows lo hace el propio sistema)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-script-latn fontconfig \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 
 WORKDIR /app

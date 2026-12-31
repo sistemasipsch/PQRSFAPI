@@ -24,7 +24,7 @@ final class VocabularioPqrsf {
     private static final String PETICION = "(P) Petición";
     private static final String SUGERENCIA = "(S) Sugerencia";
     private static final String FELICITACION = "(F) Felicitación";
-    private static final String TUTELA = "(T) Tutela";
+    static final String TUTELA = "(T) Tutela";
 
     /** De la que exige respuesta más pronta a la que menos: si el texto indica varias, manda la primera. */
     private static final List<String> PRIORIDAD = List.of(TUTELA, RECLAMO, QUEJA, PETICION, SUGERENCIA, FELICITACION);

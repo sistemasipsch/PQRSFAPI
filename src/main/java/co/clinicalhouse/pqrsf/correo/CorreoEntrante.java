@@ -62,7 +62,7 @@ record CorreoEntrante(String mensajeId, String remitente, String nombreRemitente
                 id.isBlank() || id.length() > 300 ? idAlterno : id.trim(),
                 remitenteDe(m), nombre, m.getSubject() == null ? "" : m.getSubject().trim(),
                 LocalDateTime.ofInstant((recibido == null ? new Date() : recibido).toInstant(), COLOMBIA),
-                referencias, esAutomatico(m), sinCitas(c.texto()), c.anexos, c.grandes);
+                referencias, esAutomatico(m), (sinCitas(c.texto()) + c.correos).trim(), c.anexos, c.grandes);
     }
 
     boolean esRespuesta() {
@@ -102,6 +102,8 @@ record CorreoEntrante(String mensajeId, String remitente, String nombreRemitente
     private static final class Contenido {
         final StringBuilder plano = new StringBuilder();
         final StringBuilder html = new StringBuilder();
+        /** Lo que dicen los correos que vienen adjuntos, con su remitente y asunto. */
+        final StringBuilder correos = new StringBuilder();
         final List<Anexo> anexos = new ArrayList<>();
         final List<String> grandes = new ArrayList<>();
 
@@ -119,21 +121,65 @@ record CorreoEntrante(String mensajeId, String remitente, String nombreRemitente
             if (nombre == null && p.isMimeType("multipart/*") && p.getContent() instanceof Multipart partes) {
                 for (int i = 0; i < partes.getCount(); i++) recorrer(partes.getBodyPart(i), nivel + 1);
             } else if (p.isMimeType("message/rfc822") && p.getContent() instanceof Part correoAdjunto) {
-                recorrer(correoAdjunto, nivel + 1);
+                Contenido otro = new Contenido();
+                otro.recorrer(correoAdjunto, nivel + 1);
+                correos.append("\n\n");
+                if (correoAdjunto instanceof Message m) {
+                    correos.append("De: ").append(remitenteDe(m)).append("\nAsunto: ").append(m.getSubject() == null ? "" : m.getSubject().trim()).append("\n\n");
+                }
+                correos.append(sinCitas(otro.texto())).append(otro.correos);
+                anexos.addAll(otro.anexos);
+                grandes.addAll(otro.grandes);
             } else if (nombre == null && !Part.ATTACHMENT.equalsIgnoreCase(p.getDisposition()) && p.isMimeType("text/*")) {
-                (p.isMimeType("text/html") ? html : plano).append(p.getContent()).append('\n');
-            } else if (nombre != null && !esImagenDelTexto(p)) {
+                (p.isMimeType("text/html") ? html : plano).append(escrito(p)).append('\n');
+            } else if (!p.isMimeType("multipart/*") && !esImagenDelTexto(p)) {
                 anexo(p, nombre);
             }
         }
 
-        /** Logos y firmas que van dentro del mensaje: no son anexos. */
-        private static boolean esImagenDelTexto(Part p) throws MessagingException {
-            return p.isMimeType("image/*") && !Part.ATTACHMENT.equalsIgnoreCase(p.getDisposition()) && p.getHeader("Content-ID") != null;
+        /** Hay programas de correo que no dicen con qué letras escribieron, o dicen una que no existe. */
+        private static String escrito(Part p) throws MessagingException, IOException {
+            String tipo = p.getContentType();
+            if (tipo != null && tipo.toLowerCase().contains("charset")) {
+                try {
+                    return String.valueOf(p.getContent());
+                } catch (IOException e) {
+                    // Sigue abajo: se averigua por el contenido
+                }
+            }
+            byte[] contenido;
+            try (InputStream entrada = p.getInputStream()) {
+                contenido = entrada.readNBytes(MAX_ANEXO);
+            }
+            try {
+                return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(contenido)).toString();
+            } catch (java.nio.charset.CharacterCodingException e) {
+                return new String(contenido, java.nio.charset.Charset.forName("windows-1252"));
+            }
+        }
+
+        /** Logos y firmas que van dentro del mensaje: no son anexos. Una foto pegada en el mensaje (como las envían los celulares) sí lo es. */
+        private static boolean esImagenDelTexto(Part p) throws MessagingException, IOException {
+            if (!p.isMimeType("image/*") || Part.ATTACHMENT.equalsIgnoreCase(p.getDisposition()) || p.getHeader("Content-ID") == null) return false;
+            try (InputStream entrada = p.getInputStream()) {
+                return !LectorAnexos.esFoto(entrada.readNBytes(MAX_ANEXO + 1));
+            }
+        }
+
+        private String sinNombre(Part p) throws MessagingException {
+            String tipo = p.getContentType() == null ? "" : p.getContentType().split(";")[0].trim().toLowerCase();
+            return "adjunto-" + (anexos.size() + 1) + switch (tipo) {
+                case "application/pdf" -> ".pdf";
+                case "image/jpeg", "image/jpg" -> ".jpg";
+                case "image/png" -> ".png";
+                case "application/msword" -> ".doc";
+                case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> ".docx";
+                default -> tipo.startsWith("text/") ? ".txt" : "";
+            };
         }
 
         private void anexo(Part p, String original) throws MessagingException, IOException {
-            String nombre = MimeUtility.decodeText(original).replaceAll("[\\\\/\\p{Cntrl}]", "_").replace("..", ".").trim();
+            String nombre = (original == null ? sinNombre(p) : MimeUtility.decodeText(original)).replaceAll("[\\\\/\\p{Cntrl}]", "_").replace("..", ".").trim();
             if (nombre.length() > 200) nombre = nombre.substring(nombre.length() - 200);
             try (InputStream entrada = p.getInputStream()) {
                 byte[] contenido = entrada.readNBytes(MAX_ANEXO + 1);

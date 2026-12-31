@@ -74,8 +74,17 @@ public class BuzonCorreoService {
         // Google muestra la contraseña de aplicación en grupos de cuatro letras separados por espacios
         clave = clave.replaceAll("\\s", "");
         activo = !usuario.isBlank() && !clave.isEmpty() && !remitentes.isEmpty();
-        if (activo) log.info("RADICACIÓN POR CORREO activa en {} ({} remitente(s) autorizado(s))", usuario, remitentes.contains("*") ? "todos los" : remitentes.size());
-        else log.warn("RADICACIÓN POR CORREO sin iniciar: complete CORREO_ENTRANTE_USUARIO, CORREO_ENTRANTE_CLAVE y CORREO_ENTRANTE_REMITENTES en .env");
+        if (activo) {
+            log.info("RADICACIÓN POR CORREO activa en {} ({} remitente(s) autorizado(s))", usuario, remitentes.contains("*") ? "todos los" : remitentes.size());
+            // En otro hilo: no debe demorar el arranque
+            Thread revision = new Thread(() -> {
+                String motivo = LectorImagenes.impedimento();
+                if (motivo == null) log.info("LECTOR DE FOTOS Y ESCANEADOS OK");
+                else log.error("LECTOR DE FOTOS Y ESCANEADOS NO DISPONIBLE: esos adjuntos deberán leerse a mano. En Linux requiere tesseract-ocr-script-latn (ver Dockerfile). Detalle: {}", motivo);
+            }, "verificador-lector");
+            revision.setDaemon(true);
+            revision.start();
+        } else log.warn("RADICACIÓN POR CORREO sin iniciar: complete CORREO_ENTRANTE_USUARIO, CORREO_ENTRANTE_CLAVE y CORREO_ENTRANTE_REMITENTES en .env");
     }
 
     @Scheduled(initialDelayString = "${app.correo-entrante.espera-inicial-segundos:20}",

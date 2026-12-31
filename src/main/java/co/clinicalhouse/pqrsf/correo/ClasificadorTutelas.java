@@ -23,8 +23,8 @@ import java.util.stream.Collectors;
  * Reconoce si un correo es de un juzgado o de un ente de control, de qué tipo es (con las palabras de Configuración → Tipos de tutela)
  * y saca sus datos: número del proceso, juzgado, accionante, término para responder…
  * <p>
- * Un ciudadano que solo menciona una tutela no entra aquí: hace falta que el correo sea oficial (escribe o se reenvía de una cuenta
- * .gov.co) o que traiga un número de proceso judicial de 23 dígitos.
+ * Entra si el correo es oficial (escribe o se reenvía de una cuenta .gov.co), si trae un número de proceso judicial de 23 dígitos o si por el
+ * contexto se entiende que la tutela ya existe (ver {@link ContextoTutelas}). Un ciudadano que solo amenaza con ponerla no entra.
  */
 final class ClasificadorTutelas {
 
@@ -47,7 +47,7 @@ final class ClasificadorTutelas {
     private static final Pattern REENVIADO = Pattern.compile("^[\\s>*]*(?:de|from)\\s*:[^\\n]*?([\\w.+-]+@(?:[\\w-]+\\.)*gov\\.co)", I | Pattern.MULTILINE);
     private static final Pattern NO_RESPONDER = Pattern.compile("^(no-?_?reply|noresponder|no-?responder|donotreply|notificacionesautomaticas).*", I);
     /** Departamento y ciudad, corporación, sala, despacho, año, número e instancia. */
-    private static final Pattern PROCESO = Pattern.compile("(?<!\\d)(\\d{5})S(\\d{2})S(\\d{2})S(\\d{3})S(\\d{4})S(\\d{5})S(\\d{2})(?!\\d)".replace("S", "[-\\s.–]{0,3}"));
+    private static final Pattern PROCESO = Pattern.compile("(?<!\\d)(\\d{2}S\\d{3})S(\\d{2})S(\\d{2})S(\\d{3})S(\\d{4})S(\\d{5})S(\\d{2})(?!\\d)".replace("S", "[-\\s.–]{0,3}"));
     private static final Pattern PROCESO_CORTO = Pattern.compile("(?:radicad[oa]|radicaci[oó]n|rad\\.?|proceso|expediente|tutela)\\s*(?:n[°ºo.]*|n[uú]mero|no\\.?)?\\s*[:#]?\\s*((?:19|20)\\d{2}\\s?-\\s?\\d{3,5}(?:-\\d{2})?)(?!\\d)", I);
     private static final Pattern OFICIO = Pattern.compile("(?:radicad[oa]|radicaci[oó]n|oficio|pqrd|nurc|expediente|caso|requerimiento)\\s*(?:n[°ºo.]*|n[uú]mero|no\\.?)?\\s*[:#]?\\s*((?=[A-Z0-9/-]*\\d{4})[A-Z0-9][A-Z0-9/-]{4,40})", I);
     private static final String HASTA = "[^\\n,;:<>()]";
@@ -76,7 +76,7 @@ final class ClasificadorTutelas {
         NUMEROS.put("setenta y dos", 72);
     }
     /** Sobre texto sin tildes y en minúsculas. */
-    private static final Pattern TERMINO = Pattern.compile("(?:termino|plazo|lapso|dentro de|en el curso de|maximo)[^.;\\d]{0,45}?\\b("
+    private static final Pattern TERMINO = Pattern.compile("(?:termino|plazo|lapso|dentro de|en el curso de|maximo|conced[a-z]+|otorg[a-z]+|traslado)[^.;\\d]{0,45}?\\b("
             + String.join("|", NUMEROS.keySet().stream().sorted((a, b) -> b.length() - a.length()).toList())
             + "|\\d{1,2})\\s*(?:\\(\\s*(\\d{1,2})\\s*\\)\\s*)?(horas?|dias?)\\b");
 
@@ -96,7 +96,10 @@ final class ClasificadorTutelas {
         StringBuilder digital = new StringBuilder();
         StringBuilder escaneado = new StringBuilder();
         for (Anexo a : correo.anexos()) {
-            if (!LectorAnexos.seLee(a.nombre())) continue;
+            if (!LectorAnexos.seLee(a.nombre(), a.contenido())) {
+                notas.add("«" + a.nombre() + "» no se lee automáticamente: ábralo");
+                continue;
+            }
             try {
                 LectorAnexos.Contenido c = LectorAnexos.abrir(a.nombre(), a.contenido());
                 String texto = RadicacionCorreoService.comoTexto(c.palabras());
@@ -117,13 +120,17 @@ final class ClasificadorTutelas {
         String reenviado = reenvio.find() ? reenvio.group(1).toLowerCase(Locale.ROOT) : null;
         boolean oficial = OFICIAL.matcher(remitente).matches() || reenviado != null;
         String proceso = proceso(todo);
-        if (!subido && !oficial && proceso == null) return new Lectura(null, List.of(), Map.of(), null, null, List.of(), false, false);
+        // En una respuesta el asunto lo puso el mensaje anterior: solo cuenta lo que la persona escribió
+        String titulo = (correo.esRespuesta() && !oficial ? "" : asunto) + "\n"
+                + correo.anexos().stream().map(a -> a.nombre().replaceAll("[_\\-.]", " ")).collect(Collectors.joining("\n"));
+        boolean contexto = ContextoTutelas.esTutela(titulo, correo.texto(), digital + "\n" + escaneado);
+        if (!subido && !oficial && proceso == null && !contexto) return new Lectura(null, List.of(), Map.of(), null, null, List.of(), false, false);
 
         // 2. ¿Qué es?
         List<String> motivos = new ArrayList<>();
         if (subido) motivos.add("la agregó un funcionario");
         if (oficial) motivos.add("viene de " + (reenviado != null ? reenviado : remitente));
-        TipoTutela tipo = sabido != null ? sabido : tipo(tipos, asunto, correo, reenviado, digital + "\n" + escaneado, oficial || subido, todo, proceso != null, motivos);
+        TipoTutela tipo = sabido != null ? sabido : tipo(tipos, titulo, correo, reenviado, digital + "\n" + escaneado, oficial || subido, contexto, todo, proceso != null, motivos);
         if (proceso != null) motivos.add("trae el número de un proceso judicial");
 
         // 3. Sus datos: primero lo escrito en el correo y en los documentos digitales; de lo escaneado, solo lo que falte
@@ -163,8 +170,8 @@ final class ClasificadorTutelas {
     // TIPO
     // =====================================================================
 
-    private static TipoTutela tipo(List<TipoTutela> tipos, String asunto, CorreoEntrante correo, String reenviado, String adjuntos, boolean confiable,
-                                   String todo, boolean conProceso, List<String> motivos) {
+    private static TipoTutela tipo(List<TipoTutela> tipos, String encabezado, CorreoEntrante correo, String reenviado, String adjuntos, boolean confiable,
+                                   boolean contexto, String todo, boolean conProceso, List<String> motivos) {
         List<TipoTutela> entes = tipos.stream().filter(t -> TipoTutela.ENTE_CONTROL.equals(t.getClase())).toList();
         List<TipoTutela> tutelas = tipos.stream().filter(t -> TipoTutela.TUTELA.equals(t.getClase())).toList();
 
@@ -175,27 +182,43 @@ final class ClasificadorTutelas {
                 if (palabras(t).stream().anyMatch(p -> p.length() > 6 && quien.contains(p.replace(" ", "")))) return t;
             }
         }
-        String titulo = normal(asunto + " . " + correo.anexos().stream().map(a -> a.nombre().replaceAll("[_\\-.]", " ")).collect(Collectors.joining(" . ")));
+        String titulo = normal(encabezado.replace("\n", " . "));
         String plano = normal(todo);
-        if (conProceso || Pattern.compile("\\b(tutela|desacato|juzgado|tribunal|juez|jueza)\\b").matcher(plano).find()) {
+        boolean judicial = correo.remitente() != null && correo.remitente().contains("ramajudicial");
+        if (conProceso || contexto || judicial || Pattern.compile("\\b(tutela|desacato|juzgado|tribunal|juez|jueza)\\b").matcher(plano).find()) {
+            String corto = ContextoTutelas.actuacion(encabezado);
+            // «Notificación tutela» no dice de qué: el mensaje o los documentos pueden decir que es el fallo, un desacato…
+            TipoTutela general = tutelas.stream().filter(t -> palabras(t).contains("tutela")).reduce((a, b) -> b).orElse(null);
+            TipoTutela porTitulo = null;
+            String dice = null;
             for (TipoTutela t : tutelas) {
                 for (String p : palabras(t)) {
-                    if (posicion(titulo, p) >= 0) return por(t, "el asunto o los archivos dicen «" + p + "»", motivos);
+                    if (posicion(corto, p) < 0) continue;
+                    if (t != general && !ContextoTutelas.CUMPLIMIENTO.matcher(corto).find()) return por(t, "el asunto o los archivos dicen «" + p + "»", motivos);
+                    if (porTitulo == null) {
+                        porTitulo = t;
+                        dice = p;
+                    }
+                    break;
                 }
             }
-            // Un auto admisorio advierte sobre el desacato y la impugnación al final: cuenta lo que se dice primero
-            for (String parte : List.of(normal(correo.texto()), normal(adjuntos))) {
-                int primero = Integer.MAX_VALUE;
-                for (TipoTutela t : tutelas) for (String p : frases(t)) {
-                    int en = posicion(parte, p);
-                    if (en >= 0) primero = Math.min(primero, en);
+            // Un auto admisorio advierte sobre el desacato y la impugnación: eso ya se quitó, y de lo demás cuenta lo que se dice primero
+            for (String parte : List.of(ContextoTutelas.actuacion(correo.texto()), ContextoTutelas.actuacion(adjuntos))) {
+                Map<TipoTutela, Integer> donde = new LinkedHashMap<>();
+                for (TipoTutela t : tutelas) {
+                    if (!ContextoTutelas.cabe(normal(t.getNombre()), parte)) continue;
+                    int en = java.util.stream.IntStream.concat(frases(t).stream().mapToInt(p -> posicion(parte, p)),
+                            java.util.stream.IntStream.of(ContextoTutelas.posicion(normal(t.getNombre()), parte))).filter(x -> x >= 0).min().orElse(-1);
+                    if (en >= 0) donde.put(t, en);
                 }
-                if (primero == Integer.MAX_VALUE) continue;
-                for (TipoTutela t : tutelas) for (String p : frases(t)) {
-                    int en = posicion(parte, p);
-                    if (en >= 0 && en <= primero + 300) return por(t, "dice «" + p + "»", motivos);
-                }
+                if (donde.isEmpty()) continue;
+                int primero = donde.values().stream().min(Integer::compare).orElseThrow();
+                TipoTutela t = donde.entrySet().stream().filter(e -> e.getValue() <= primero + 300).findFirst().orElseThrow().getKey();
+                int en = donde.get(t);
+                return por(t, "dice «" + parte.substring(en, Math.min(parte.length(), en + 60)).trim() + "…»", motivos);
             }
+            if (porTitulo != null) return por(porTitulo, "el asunto o los archivos dicen «" + dice + "»", motivos);
+            if (contexto && general != null) return por(general, "por lo que dice, la tutela ya existe", motivos);
         }
         if (confiable) {
             for (String parte : List.of(titulo, normal(correo.texto()), normal(adjuntos))) {
@@ -268,7 +291,7 @@ final class ClasificadorTutelas {
         PROCESO.matcher(texto).results().forEach(m -> {
             int anio = Integer.parseInt(m.group(5));
             if (anio < 1991 || anio > Year.now().getValue() + 1) return;
-            veces.merge(m.group(1) + m.group(2) + m.group(3) + m.group(4) + m.group(5) + m.group(6) + m.group(7), 1, Integer::sum);
+            veces.merge(m.group(1).replaceAll("\\D", "") + m.group(2) + m.group(3) + m.group(4) + m.group(5) + m.group(6) + m.group(7), 1, Integer::sum);
         });
         return veces.entrySet().stream().reduce((a, b) -> b.getValue() > a.getValue() ? b : a).map(Map.Entry::getKey).orElse(null);
     }
@@ -327,7 +350,10 @@ final class ClasificadorTutelas {
         Set<Termino> hallados = new LinkedHashSet<>();
         Matcher m = TERMINO.matcher(plano);
         while (m.find()) {
-            String alrededor = plano.substring(Math.max(0, m.start() - 90), Math.min(plano.length(), m.end() + 90));
+            // Solo la misma frase: «cumpla en 48 horas. Contra el fallo procede la impugnación…»
+            int desde = plano.lastIndexOf(". ", m.start()) + 1;
+            int hasta = plano.indexOf(". ", m.end());
+            String alrededor = plano.substring(Math.max(desde, m.start() - 90), Math.min(hasta < 0 ? plano.length() : hasta, m.end() + 90));
             // El plazo para impugnar y el del juez para fallar no son el nuestro para responder
             if (!impugnacion && alrededor.contains("impugna") || alrededor.matches(".*\\b(fallar|dictar|proferir|resolver|decidir)\\b.*")) continue;
             int n = m.group(2) != null ? Integer.parseInt(m.group(2)) : NUMEROS.containsKey(m.group(1)) ? NUMEROS.get(m.group(1)) : Integer.parseInt(m.group(1));

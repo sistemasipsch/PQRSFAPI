@@ -4,8 +4,6 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Color;
 import java.awt.Font;
@@ -17,7 +15,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** El formato impreso del buzón físico, en blanco y lleno. */
-@EnabledOnOs(OS.WINDOWS)
 class FormatoImpresoTest {
 
     @Test

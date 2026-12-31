@@ -284,7 +284,8 @@ public class RadicacionCorreoService {
         Anexo formato = null;
         java.util.Set<String> dudosos = new java.util.HashSet<>();
         for (Anexo a : correo.anexos()) {
-            if (!LectorAnexos.seLee(a.nombre())) {
+            if (!LectorAnexos.seLee(a.nombre(), a.contenido())) {
+                notas.add("«" + a.nombre() + "» no se lee automáticamente: ábralo");
                 continue;
             }
             try {
@@ -346,7 +347,8 @@ public class RadicacionCorreoService {
         List<String> cartasCortas = cartas.values().stream().filter(c -> c.length() <= MAX_CARTA).toList();
         InterpretePqrsf.completar(datos, correo.texto(), cartasCortas, correo.remitente(), correo.nombreRemitente())
                 .forEach(aviso -> notas.add("confirme: " + aviso));
-        String tipo = java.util.stream.Stream.of(enAsunto.tipo(), enMensaje.tipo(), enAdjuntos.tipo()).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        // «Si no responden pondré una tutela» no es una tutela: el tipo sale de lo demás que diga
+        String tipo = java.util.stream.Stream.of(tipo(enAsunto, asunto), tipo(enMensaje, asunto + "\n" + correo.texto()), tipo(enAdjuntos, String.join("\n", cartas.values()))).filter(java.util.Objects::nonNull).findFirst().orElse(null);
         // Un número mal leído es peor que uno que falta: los que no quedaron claros se avisan uno por uno
         for (String campo : List.of("pacNumeroDocumento", "famNumeroDocumento", "pacTelefono", "famTelefono")) {
             String numero = datos.getOrDefault(campo, "").replaceFirst("^\\+57 ", "");
@@ -364,6 +366,10 @@ public class RadicacionCorreoService {
         List<String> faltantes = completar(datos, correo, cartas, tipo);
 
         return new Lectura(formato, motivos, datos, faltantes, new ArrayList<>(new java.util.LinkedHashSet<>(notas)), nombreEnte);
+    }
+
+    private String tipo(Hallazgo h, String texto) {
+        return VocabularioPqrsf.TUTELA.equals(h.tipo()) ? vocabulario.buscar(ContextoTutelas.cierto(texto)).tipo() : h.tipo();
     }
 
     // =====================================================================

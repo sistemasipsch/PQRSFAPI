@@ -222,7 +222,8 @@ final class FormatoImpreso {
                     : plano.contains("espec") ? "Especial" : plano.matches(".*(partic|cular).*") ? "Particular" : null;
         }
         if (campo.equals("pacEntidad")) {
-            String conocida = InterpretePqrsf.entidad(plano);
+            // «E PS», «EP S»: la sigla se parte con facilidad
+            String conocida = InterpretePqrsf.entidad(plano.replaceAll("(?i)\\be ?p ?s\\b", "eps"));
             if (conocida != null) return conocida;
         }
         if (campo.matches(".*(Nombre|Apellido)$")) {

@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Observa los correos del buzón antes que las PQRSF y aparta los de juzgados y entes de control. Si trae todos los datos, lo radica;
+ * Observa los correos del buzón antes que las PQRSF y aparta las tutelas, las envíe el juzgado o cualquier otra persona. Si trae todos los datos, lo radica;
  * si falta alguno, no se leyó con claridad o ya hay otra igual, lo deja en la sala de espera de «Tutelas y entes de control».
  * También atiende los correos que pega o sube un funcionario.
  */
@@ -195,6 +195,7 @@ public class RadicacionTutelas {
         List<MultipartFile> archivos = anexos(c, notas);
         TutelaDatosDTO datos = datos(c, l);
         boolean directa = !l.dudoso();
+        if (!l.oficial()) notas.add(0, "no la envía el juzgado, sino " + c.remitente() + ": confirme los datos con el documento y desde cuándo corre el término");
         if (l.dudoso()) notas.add("no se radicó sola porque el número, el juzgado o el accionante se leyeron de un escaneado");
         List<Relacionada> iguales = repetidas(l);
         if (!iguales.isEmpty()) {

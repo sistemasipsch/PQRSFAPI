@@ -27,7 +27,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Lee un anexo (PDF, .docx o .doc) y devuelve sus palabras con la posición que ocupan en la hoja. Con la posición se sabe
+ * Lee un anexo (PDF, Word, RTF o imagen) y devuelve sus palabras con la posición que ocupan en la hoja. Con la posición se sabe
  * qué valor corresponde a cada casilla del formato, sin importar en qué programa se diligenció.
  */
 final class LectorAnexos {
@@ -39,8 +39,35 @@ final class LectorAnexos {
 
     private LectorAnexos() {}
 
-    static boolean seLee(String nombre) {
-        return nombre.toLowerCase().matches(".*\\.(pdf|docx?|png|jpe?g)$");
+    private enum Tipo { PDF, DOCX, DOC, RTF, IMAGEN }
+
+    static boolean seLee(String nombre, byte[] contenido) {
+        return tipo(nombre, contenido) != null;
+    }
+
+    /** Qué es, según lo que trae por dentro: los escáneres y celulares a veces le ponen otra extensión, o ninguna. Null si no se lee. */
+    private static Tipo tipo(String nombre, byte[] contenido) {
+        String n = nombre.toLowerCase();
+        String inicio = new String(contenido, 0, Math.min(1024, contenido.length), java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (inicio.contains("%PDF-")) return Tipo.PDF;
+        if (inicio.startsWith("{\\rtf")) return Tipo.RTF;
+        if (inicio.startsWith("\u00FF\u00D8\u00FF") || inicio.startsWith("\u0089PNG") || inicio.startsWith("GIF8") || inicio.startsWith("II*\0") || inicio.startsWith("MM\0*")
+                || inicio.startsWith("BM") && n.endsWith(".bmp")) return Tipo.IMAGEN;
+        // Excel, PowerPoint y los correos de Outlook son por fuera iguales a un Word
+        boolean otro = n.matches(".*\\.(xls[xmb]?|ppt[xm]?|msg|zip|od[tsp]|rar|7z)$");
+        if (inicio.startsWith("PK") && !otro) return n.endsWith(".docx") || esDocx(contenido) ? Tipo.DOCX : null;
+        if (inicio.startsWith("\u00D0\u00CF\u0011\u00E0") && !otro) return Tipo.DOC;
+        // Dañado: que se intente, y se avise que no se pudo leer
+        return n.endsWith(".pdf") ? Tipo.PDF : n.endsWith(".docx") ? Tipo.DOCX : n.endsWith(".doc") ? Tipo.DOC : n.matches(".*\\.(png|jpe?g)$") ? Tipo.IMAGEN : null;
+    }
+
+    private static boolean esDocx(byte[] contenido) {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(contenido))) {
+            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) if ("word/document.xml".equals(e.getName())) return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
     }
 
     /** @param escaneado si el texto se reconoció en una imagen: puede traer letras o números cambiados
@@ -70,15 +97,65 @@ final class LectorAnexos {
     }
 
     private static Contenido leerArchivo(String nombre, byte[] contenido) throws Exception {
-        String n = nombre.toLowerCase();
-        if (n.endsWith(".pdf")) return pdf(contenido);
-        if (n.endsWith(".docx")) return new Contenido(docx(contenido));
-        if (n.endsWith(".doc")) return new Contenido(doc(contenido));
-        if (n.matches(".*\\.(png|jpe?g)$")) {
-            java.awt.image.BufferedImage foto = LectorImagenes.foto(contenido);
-            return foto == null ? new Contenido(List.of()) : LectorImagenes.leer(List.of(foto), List.of(0), SALTO_HOJA);
+        Tipo tipo = tipo(nombre, contenido);
+        if (tipo == null) return new Contenido(List.of());
+        return switch (tipo) {
+            case PDF -> pdf(contenido);
+            case DOCX -> {
+                List<Palabra> palabras = docx(contenido);
+                yield palabras.size() < 15 ? conFotos(palabras, contenido) : new Contenido(palabras);
+            }
+            case DOC -> new Contenido(doc(contenido));
+            case RTF -> new Contenido(rtf(contenido));
+            case IMAGEN -> {
+                java.awt.image.BufferedImage foto = LectorImagenes.foto(contenido);
+                yield foto == null ? new Contenido(List.of()) : LectorImagenes.leer(List.of(foto), List.of(0), SALTO_HOJA);
+            }
+        };
+    }
+
+    /** Un Word casi sin texto suele ser la foto de la carta pegada en la hoja. */
+    private static Contenido conFotos(List<Palabra> palabras, byte[] contenido) throws IOException {
+        List<java.awt.image.BufferedImage> fotos = new ArrayList<>();
+        List<Integer> hojas = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(contenido))) {
+            for (ZipEntry e; fotos.size() < MAX_PAGINAS && (e = zip.getNextEntry()) != null; ) {
+                if (!e.getName().matches("(?i)word/media/.*\\.(png|jpe?g)")) continue;
+                byte[] imagen = zip.readNBytes(MAX_XML_BYTES);
+                if (!esFoto(imagen)) continue;
+                java.awt.image.BufferedImage foto = LectorImagenes.foto(imagen);
+                if (foto == null) continue;
+                fotos.add(foto);
+                hojas.add(fotos.size()); // la hoja 0 es lo escrito en el Word
+            }
         }
-        return new Contenido(List.of());
+        Contenido leido = LectorImagenes.leer(fotos, hojas, SALTO_HOJA);
+        if (leido.palabras().isEmpty()) return new Contenido(palabras);
+        List<Palabra> todas = new ArrayList<>(palabras);
+        todas.addAll(leido.palabras());
+        return new Contenido(todas, true, leido.dudosos(), leido.impreso());
+    }
+
+    /** ¿Es del tamaño de una hoja o una foto? Los logos y las firmas son más pequeños o alargados. */
+    static boolean esFoto(byte[] imagen) {
+        try (var entrada = javax.imageio.ImageIO.createImageInputStream(new ByteArrayInputStream(imagen))) {
+            var lectores = javax.imageio.ImageIO.getImageReaders(entrada);
+            if (!lectores.hasNext()) return imagen.length > 200_000; // HEIC del iPhone: no se abre, pero es una foto
+            var lector = lectores.next();
+            lector.setInput(entrada);
+            boolean grande = Math.min(lector.getWidth(0), lector.getHeight(0)) >= 600;
+            lector.dispose();
+            return grande;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static List<Palabra> rtf(byte[] contenido) throws Exception {
+        var editor = new javax.swing.text.rtf.RTFEditorKit();
+        var documento = editor.createDefaultDocument();
+        editor.read(new ByteArrayInputStream(contenido), documento, 0);
+        return texto(documento.getText(0, documento.getLength()));
     }
 
     /** Texto corrido (el mensaje del correo): cada línea es un renglón. */

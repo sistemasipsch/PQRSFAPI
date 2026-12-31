@@ -17,8 +17,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
- * Lee el texto de documentos escaneados y fotos con el reconocimiento de texto que trae Windows. Todo pasa en este equipo: los
- * documentos no se envían a ninguna parte. Si el servidor no es Windows (o no tiene español), devuelve una lista vacía.
+ * Lee el texto de documentos escaneados y fotos: en Windows con el reconocimiento de texto que trae el sistema, y en Linux (el servidor)
+ * con Tesseract, que instala el Dockerfile. Todo pasa en este equipo: los documentos no se envían a ninguna parte. Si no hay
+ * reconocimiento en español, devuelve una lista vacía.
  */
 final class LectorImagenes {
 
@@ -34,7 +35,7 @@ final class LectorImagenes {
 
     /** Palabras de varias imágenes en grises; la hoja {@code i} queda a la altura {@code hojas[i] * salto}. */
     static synchronized Contenido leer(List<BufferedImage> imagenes, List<Integer> hojas, double salto) {
-        if (!WINDOWS || imagenes.isEmpty()) return NADA;
+        if (imagenes.isEmpty()) return NADA;
         try {
             List<BufferedImage> porLeer = new ArrayList<>();
             List<BufferedImage> limpias = new ArrayList<>();
@@ -56,8 +57,106 @@ final class LectorImagenes {
         }
     }
 
-    /** Pasa las imágenes por el reconocimiento de Windows. Una línea por palabra: ver leer-imagenes.ps1. */
+    /** ¿Este equipo puede leer fotos y escaneados? Null si puede; si no, el motivo. Se revisa al arrancar, para no descubrirlo con una solicitud real. */
+    static String impedimento() {
+        BufferedImage prueba = new BufferedImage(700, 160, BufferedImage.TYPE_BYTE_GRAY);
+        java.awt.Graphics2D g = prueba.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, 700, 160);
+        g.dispose();
+        try {
+            reconocer(List.of(prueba));
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "se interrumpió la revisión";
+        } catch (IOException | RuntimeException e) {
+            return e.getMessage();
+        }
+    }
+
     private static List<String> reconocer(List<BufferedImage> imagenes) throws IOException, InterruptedException {
+        return WINDOWS ? conWindows(imagenes) : conTesseract(imagenes);
+    }
+
+    /** Las mismas líneas que entrega leer-imagenes.ps1, pero leídas con Tesseract. */
+    private static List<String> conTesseract(List<BufferedImage> imagenes) throws IOException, InterruptedException {
+        Path carpeta = Files.createTempDirectory("pqrsf-lectura");
+        try {
+            List<String> rutas = new ArrayList<>();
+            for (BufferedImage im : imagenes) {
+                Path archivo = carpeta.resolve(rutas.size() + ".png");
+                javax.imageio.ImageIO.write(im, "png", archivo.toFile());
+                rutas.add(archivo.toString());
+            }
+            Path lista = Files.write(carpeta.resolve("lista.txt"), rutas, StandardCharsets.UTF_8);
+            Path errores = carpeta.resolve("errores.txt");
+            // Latin: español y demás idiomas con este alfabeto. A diferencia del modelo «spa», reconoce bien la @ y el #
+            // 11: texto suelto en cualquier parte de la hoja (casillas y tablas); no intenta adivinar columnas
+            Process p = new ProcessBuilder("tesseract", lista.toString(), carpeta.resolve("salida").toString(), "-l", "Latin", "--dpi", "200", "--psm", "11", "tsv")
+                    .redirectErrorStream(true).redirectOutput(errores.toFile()).start();
+            p.getOutputStream().close();
+            if (!p.waitFor(ESPERA_SEGUNDOS, TimeUnit.SECONDS)) {
+                p.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+                throw new IOException("tardó más de " + ESPERA_SEGUNDOS + " segundos");
+            }
+            Path salida = carpeta.resolve("salida.tsv");
+            if (p.exitValue() != 0 || !Files.exists(salida)) {
+                String detalle = Files.readString(errores, StandardCharsets.ISO_8859_1);
+                throw new IOException(detalle.substring(0, Math.min(300, detalle.length())));
+            }
+            return deTesseract(Files.readAllLines(salida, StandardCharsets.UTF_8), imagenes);
+        } finally {
+            borrar(carpeta);
+        }
+    }
+
+    /** Un recuadro sin nada escrito se lee como «O», «(—)» o «[_]». */
+    private static final java.util.regex.Pattern CASILLA_VACIA = java.util.regex.Pattern.compile("[\\[\\](){}|—–_\\-=~.,*°OoDQUCLJ]{1,5}|\\(?[a-z]{1,2}\\)");
+
+    private static double baseDe(String[] c) {
+        return new Caja(0, c[11], 0, Integer.parseInt(c[7]), 0, Integer.parseInt(c[9])).base();
+    }
+
+    /** Columnas de Tesseract: nivel, hoja, bloque, párrafo, renglón, palabra, x, y, ancho, alto, seguridad, texto. */
+    static List<String> deTesseract(List<String> tsv, List<BufferedImage> imagenes) {
+        java.util.Map<String, List<String[]>> renglones = new java.util.LinkedHashMap<>();
+        java.util.Map<String, List<Integer>> altos = tsv.stream().map(l -> l.split("\t", 12)).filter(c -> c.length == 12 && c[0].equals("5") && c[11].trim().length() > 3)
+                .collect(java.util.stream.Collectors.groupingBy(c -> c[1], java.util.stream.Collectors.mapping(c -> Integer.parseInt(c[9]), java.util.stream.Collectors.toList())));
+        for (String l : tsv) {
+            String[] c = l.split("\t", 12);
+            if (c.length < 12 || !c[0].equals("5") || c[11].isBlank() || Double.parseDouble(c[10]) < 20 || CASILLA_VACIA.matcher(c[11].trim()).matches() && Double.parseDouble(c[10]) < 90) continue;
+            // Un recuadro, con o sin X, también se lee como «E3)» o «ES»: es más alto que las letras de la hoja. La X se busca después por su forma
+            List<Integer> alto = altos.getOrDefault(c[1], List.of());
+            if (alto.size() > 20 && c[11].trim().length() <= 4 && !c[11].trim().matches("[xX]") && Double.parseDouble(c[10]) < 92
+                    && Integer.parseInt(c[9]) > 1.45 * alto.stream().sorted().skip(alto.size() / 2).findFirst().orElse(0)) continue;
+            // Letras en las que no confía: manchas y trazos
+            if (c[11].trim().matches("\\D{1,2}") && Double.parseDouble(c[10]) < 50 || c[11].trim().matches("[\\p{L}\\p{Punct}&&[^@]]+") && Double.parseDouble(c[10]) < 40) continue;
+            renglones.computeIfAbsent(String.join("/", c[1], c[2], c[3], c[4]), k -> new ArrayList<>()).add(c);
+        }
+        List<String> lineas = new ArrayList<>();
+        int renglon = 0;
+        for (List<String[]> palabras : renglones.values()) {
+            // La referencia son las de altura normal: las que quedaron pegadas a restos de una casilla están estiradas
+            List<Integer> todos = altos.getOrDefault(palabras.get(0)[1], List.of());
+            double normal = 1.3 * todos.stream().sorted().skip(todos.size() / 2).findFirst().orElse(0);
+            List<String[]> buenas = palabras.stream().filter(p -> Integer.parseInt(p[9]) <= normal).toList();
+            if (buenas.isEmpty()) buenas = palabras;
+            double base = buenas.stream().mapToDouble(LectorImagenes::baseDe).sorted().skip(buenas.size() / 2).findFirst().orElse(0);
+            for (String[] c : palabras) {
+                int i = Integer.parseInt(c[1]) - 1;
+                // A veces mide mal la altura de una palabra y quedaría en otro renglón: todas se apoyan en el mismo
+                double sobra = palabras.size() > 2 ? baseDe(c) - base : 0;
+                lineas.add(String.join("\t", String.valueOf(i), String.valueOf(renglon), String.valueOf(imagenes.get(i).getWidth()),
+                        String.valueOf(imagenes.get(i).getHeight()), c[6], String.valueOf(Integer.parseInt(c[7]) - sobra), c[8], c[9], c[11].trim()));
+            }
+            renglon++;
+        }
+        return lineas;
+    }
+
+    /** Pasa las imágenes por el reconocimiento de Windows. Una línea por palabra: ver leer-imagenes.ps1. */
+    private static List<String> conWindows(List<BufferedImage> imagenes) throws IOException, InterruptedException {
         Path carpeta = Files.createTempDirectory("pqrsf-lectura");
         try {
             List<String> rutas = new ArrayList<>();
@@ -363,6 +462,9 @@ final class LectorImagenes {
                 if (!segunda || caja.texto().matches(".*[\\p{L}\\d]{2}.*") && cajas.stream().noneMatch(caja::seCruza)) cajas.add(caja);
             }
             if (cajas.isEmpty()) continue;
+            // Tesseract incluye en la palabra los restos de la casilla: de las dos lecturas vale la medida más ajustada
+            if (!WINDOWS) cajas.replaceAll(p -> otras.stream().filter(o -> o.alto() < p.alto() * 0.8 && o.texto().equals(p.texto()) && o.seCruza(p)).findFirst()
+                    .map(o -> new Caja(p.renglon(), p.texto(), o.x(), o.y(), o.ancho(), o.alto())).orElse(p));
             // Un número en el que las dos lecturas no coinciden puede tener un dígito cambiado
             for (Caja c : cajas) {
                 String n = c.texto().replaceAll("\\D", "");
@@ -411,6 +513,8 @@ final class LectorImagenes {
         if (t.matches("y[lI1][o0]")) return "y/o";
         if (t.startsWith("[") && t.matches("\\[\\p{L}{2,}.*")) return corregir(t.substring(1));
         if (t.matches("[Il|]")) return "1";
+        if (t.matches("[Cc]a[lij1I]{2}e")) return "Calle";
+        if (t.matches("\\d+[A-Za-z]?#\\d.*")) return t.replaceFirst("#", " # ");
         return t.matches("EI|AI|DeI|deI|aI|eI") ? t.replace('I', 'l') : t.startsWith("I") && t.matches("I[aeo]s?") ? "l" + t.substring(1) : t;
     }
 
@@ -481,7 +585,7 @@ final class LectorImagenes {
         List<List<Palabra>> renglones = new ArrayList<>();
         for (Palabra p : palabras.stream().sorted(Comparator.comparingDouble(Palabra::y)).toList()) {
             List<Palabra> ultimo = renglones.isEmpty() ? null : renglones.get(renglones.size() - 1);
-            if (ultimo == null || p.y() - ultimo.stream().mapToDouble(Palabra::y).average().orElse(0) > letra * 0.35) renglones.add(ultimo = new ArrayList<>());
+            if (ultimo == null || p.y() - ultimo.stream().mapToDouble(Palabra::y).average().orElse(0) > letra * (WINDOWS ? 0.35 : 0.5)) renglones.add(ultimo = new ArrayList<>());
             ultimo.add(p);
         }
         return renglones;

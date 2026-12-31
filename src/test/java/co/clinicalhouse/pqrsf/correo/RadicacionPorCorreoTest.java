@@ -353,7 +353,6 @@ class RadicacionPorCorreoTest {
     }
 
     @Test
-    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
     void llenaLaPqrsfConUnaCartaEscaneada() throws Exception {
         byte[] carta = LectorImagenesTest.escaneado(LectorImagenesTest.hoja(-1, "Paciente: Luis Mora Ruiz", "Cédula de ciudadanía: 88.111.222",
                 "Dirección: Calle 10 # 20-30 barrio Centro", "EPS: Sanitas", "Presento una queja porque la enfermera no volvió."));
